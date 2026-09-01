@@ -34,5 +34,5 @@ input/*
 output/*
 !output/.gitkeep
 
-input/*
-prompts/*
+/input/*
+/prompts/*

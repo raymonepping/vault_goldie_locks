@@ -1,111 +1,59 @@
-# Phase 1: Operational Vault OSS Baseline
+# Phase 1: Vault OSS baseline
 
-## Status
+## Purpose
 
-The Vault OSS trust plane for the Changing the Locks demo is operational and repeatably
-provisioned. It is the source environment that the later Enterprise migration must replace.
+Vault OSS is the repeatable source and return target for the migration laboratory. Its host API/UI
+is <http://127.0.0.1:8220>; port 8200 remains free for the separate Vault Reference stack.
+
+## Topology
 
 ```text
-Browser / host CLI
-        |
-        | http://127.0.0.1:8220
-        v
-  Vault OSS :8200  -------- dynamic credentials --------> PostgreSQL :5432
-        |
-        +-- KV v2: application configuration
-        +-- Transit: non-exportable customer-data key
-        +-- PKI: OSS root issuer and backend-app role
-        +-- Database: backend-app dynamic role
-        +-- AppRole: backend application identity
+host :8220 -> Vault OSS :8200
+host :8240 -> nginx :8080 -> backend HTTPS :3443
+                              |-> Vault OSS
+                              `-> PostgreSQL :5432
+private network -> AirLock :8090 (no host port)
 ```
 
-Vault and the application frontend are the only host-published services, and both bind only to
-localhost. PostgreSQL, the backend, and Vault's cluster port remain internal to `vault-oss-net`.
+Vault exposes only its API/UI on localhost. PostgreSQL, the backend, Vault cluster traffic, and
+AirLock are container-internal.
 
-## Start, unseal, provision, and verify
+## Provisioned primitives
 
-From the project root:
+- KV v2 at `secret/`, including application configuration and the allowlisted static subtree.
+- Transit key `customer-data`, non-exportable.
+- PKI issuer and `backend-app` role for `backend.local`.
+- PostgreSQL dynamic role `backend-app` with short-lived credentials.
+- Application AppRole with runtime-only access.
+- Migration-controller AppRole for portable control state and immutable proof reads.
+- Separate AirLock reader, writer, verifier, and create-only proof-attestor AppRoles.
+
+Application identities cannot read migration state, AirLock source values, or proof documents.
+
+## Start and verify
 
 ```bash
 ./scripts/start-vault-oss.sh
-```
-
-This is the normal entry point after a machine or Docker restart. It:
-
-1. Generates the local PostgreSQL administrator password if it does not exist.
-2. Starts PostgreSQL and Vault OSS.
-3. Initializes Vault once, or reuses the existing initialization data.
-4. Unseals Vault when necessary.
-5. Idempotently provisions the baseline engines, policy, and AppRole.
-6. Exercises KV, Transit, PKI, AppRole, and dynamic database credentials.
-7. Revokes the temporary database credential used by its verification probe.
-8. Builds and starts the connected backend and frontend application.
-
-Run a non-mutating health/configuration check with:
-
-```bash
 ./scripts/verify-vault-oss.sh
+./scripts/verify-airlock-policies.sh
+./scripts/verify-app.sh
 ```
 
-Vault UI: <http://127.0.0.1:8220/ui>
+The start script initializes and unseals OSS when needed, idempotently provisions its engines and
+identities, verifies the trust primitives, and starts the application. Generated bootstrap material
+lives under `.secrets/`, is ignored by Git, and must never be printed or copied into documentation.
 
-The root token is intentionally not printed. For local UI administration, retrieve it directly
-from `.secrets/vault-oss-init.json`. Do not copy it into source files, shell history, screenshots,
-or application configuration.
+## Stable paths
 
-## Provisioned baseline
+| Purpose | Path |
+|---|---|
+| Application configuration | `secret/changing-locks/config` |
+| Static KV migration scope | `secret/changing-locks/static/**` |
+| Portable state | `secret/changing-locks/migration` |
+| Immutable AirLock proof | `secret/changing-locks/airlock-proof/<runId>` |
+| Transit | `transit/keys/customer-data` |
+| PKI | `pki/roles/backend-app` |
+| Database | `database/roles/backend-app` |
 
-| Capability | Path/name | Purpose |
-|---|---|---|
-| KV v2 | `secret/changing-locks/config` | Baseline application configuration and demo secret |
-| Transit | `transit/keys/customer-data` | Non-exportable AES-256-GCM key for application data |
-| PKI | `pki/` | Internal OSS root issuer and `backend-app` issuance role |
-| Database | `database/config/postgresql` | Vault connection to the internal demo database |
-| Dynamic DB role | `database/roles/backend-app` | One-hour PostgreSQL identities, maximum four hours |
-| Authentication | `auth/approle/role/backend-app` | Machine identity for the connected backend |
-| Policy | `changing-locks-app` | Least-privilege access to the application paths |
-| Audit | `file/` | Vault audit records in the `vault-oss-audit` volume |
-
-The generated AppRole bootstrap values are stored in `.secrets/vault-oss-approle.json`. Its
-SecretID has a 24-hour lifetime; rerunning the start script creates a current SecretID for the
-connected backend.
-
-## Demonstrated invariants
-
-The bootstrap fails unless all of these checks pass:
-
-- Vault is reachable, initialized, and unsealed.
-- The application KV value is readable.
-- Transit encrypts and decrypts a probe with `customer-data`.
-- PKI issues a certificate for `backend.local`.
-- AppRole authenticates and its token can read the allowed KV path.
-- Vault generates a PostgreSQL identity that can query `demo_items`.
-- The probe lease is revoked after use, and the revoked PostgreSQL login is rejected.
-
-## Local-demo security boundary
-
-This baseline is deliberately optimized for a local migration demonstration:
-
-- Vault uses file storage and is a single node.
-- Shamir uses one share with a threshold of one.
-- TLS is disabled inside the local Docker boundary.
-- The only published endpoint is bound to `127.0.0.1:8220`.
-- Bootstrap keys, tokens, AppRole material, and the database password live under ignored
-  `.secrets/` files with restrictive permissions.
-
-These are not production deployment choices. They keep Phase 1 understandable while preserving
-the trust behaviors needed by the later migration.
-
-## Implemented application contract
-
-The backend now authenticates with AppRole and uses only the `changing-locks-app` policy. It:
-
-1. Read non-sensitive runtime configuration from KV.
-2. Request and renew a dynamic PostgreSQL credential.
-3. Atomically replace and drain its database connection pool when credentials change.
-4. Encrypt new application values through Transit using an application-level envelope that names
-   the source cluster.
-5. Request its serving certificate from PKI and reload it without dropping requests.
-
-The frontend displays observable state and proof without receiving Vault credentials. See
-[03_phase1_application.md](./03_phase1_application.md) for its operation and verification.
+The live authority is intentionally not asserted in this document. Read `GET /api/status` or the
+frontend because the project supports migration in both directions.

@@ -1,17 +1,45 @@
-# Release checklist
+# Handoff and release checklist
 
-## Before tagging
+## Safety
 
-- [ ] All changes merged to `main`
-- [ ] CHANGELOG.md updated — move items from `[Unreleased]` to a new version section
-- [ ] Version bump decided (patch / minor / major)
+- [ ] `.secrets/`, tokens, SecretIDs, database passwords, plaintext KV values, and proof payload
+      material are absent from tracked files and logs.
+- [ ] No action or copy implies that Vault Enterprise is retired, stopped, sealed, or deleted.
+- [ ] The backend controller trust boundary and localhost-only UI boundary are documented.
+- [ ] Static KV claims distinguish soft-deleted, destroyed, and recoverable versions.
+- [ ] Documentation does not promise memory zeroization or cross-cluster Transit `rewrap`.
 
-## Tag and release
+## Static validation
 
-- [ ] Run `commit_gh --release <patch|minor|major>` (or `--release x.y.z` for explicit version)
-- [ ] Confirm GitHub release created and release workflow passed in Actions
+```bash
+bash -n scripts/*.sh
+npm test --prefix app/backend
+docker compose config --quiet
+./scripts/verify-airlock-policies.sh
+```
 
-## After release
+## Runtime validation
 
-- [ ] Announce if applicable
-- [ ] Open a fresh `[Unreleased]` section in CHANGELOG.md
+With both stacks healthy:
+
+```bash
+./scripts/verify-vault-oss.sh
+./scripts/verify-airlock.sh
+./scripts/verify-app.sh
+```
+
+Validate the Enterprise target from the migration workspace before running the integration proofs.
+
+- [ ] Forward migration completes using the exact AirLock proof `runId`.
+- [ ] Reverse migration completes using a different exact proof `runId`.
+- [ ] A fabricated or stale proof identifier is rejected.
+- [ ] Restart recovery preserves schema-v4 migration state.
+- [ ] Vault Enterprise remains initialized, unsealed, and available after return to OSS.
+- [ ] `/api/status` reports zero application errors at handoff, or known errors are explained.
+
+## Documentation
+
+- [ ] [01_spec.md](./01_spec.md), the operator runbook, API reference, and root README match the
+      implemented endpoints and scripts.
+- [ ] Historical material under `input/` is clearly labeled non-canonical.
+- [ ] Reusable prompts under `prompts/` repeat the security invariants.

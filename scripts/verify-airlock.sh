@@ -28,6 +28,7 @@ RESULT="$(curl -fsS -X POST "${APP_URL}/api/airlock/push" \
   --data "{\"direction\":\"${DIRECTION}\",\"history\":\"all\"}")"
 jq -e '
   .verified == true and
+  .proofStored == true and
   .paths > 0 and
   .versionsWritten == 0 and
   .versionsSkipped > 0 and
@@ -35,10 +36,14 @@ jq -e '
 ' <<<"${RESULT}" >/dev/null
 
 FINAL="$(curl -fsS "${APP_URL}/api/status")"
-jq -e --arg direction "${DIRECTION}" '
+RUN_ID="$(jq -er '.runId' <<<"${RESULT}")"
+jq -e --arg direction "${DIRECTION}" --arg run_id "${RUN_ID}" '
   .status == "operational" and
   .metrics.errors == 0 and
+  .migration.version == 4 and
+  .migration.airlockRunId == $run_id and
   .airlock.proof.verified == true and
+  .airlock.proof.runId == $run_id and
   .airlock.proof.direction == $direction
 ' <<<"${FINAL}" >/dev/null
 

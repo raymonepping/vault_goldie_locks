@@ -1,33 +1,26 @@
-# Follow-up implementation prompt: OSS-connected demo application
+# Backend and frontend change prompt
 
-> Implemented. The resulting application and verification contract are documented in
-> `docs/03_phase1_application.md`. Retain this prompt as the original acceptance criteria.
+```text
+Extend the connected application without weakening its migration contract.
 
-Build the small backend/frontend application for Phase 1 of Changing the Locks against the
-operational contract in `docs/02_phase1_oss_baseline.md`.
+Backend requirements:
+1. Keep Vault credentials and migration-controller operations server-side.
+2. Preserve envelope-routed Transit dual reads and active-authority writes.
+3. Rotate database pools with validate, atomic swap, drain, and old-lease revocation.
+4. Reload PKI material in process after validating the replacement certificate.
+5. Store only ciphertext in PostgreSQL; plaintext may appear only in intentional CRUD responses and
+   transient cryptographic boundaries.
+6. Return safe status and proof metadata, never credentials, values, HMACs, raw leases, or keys.
+7. Enforce schema-v4 migration gates and verify exact immutable AirLock run IDs at the destination.
 
-Requirements:
+Frontend requirements:
+1. Keep Overview concise; put lock controls, records, activity, and migration in their named routes.
+2. Render the authority and namespace from live /api/status data, including loading/error states.
+3. Make every migration prerequisite visible and disable actions until its gate passes.
+4. Let the operator select current/all KV history and explicitly select the returned AirLock runId.
+5. Describe client deactivation accurately; never offer to retire Vault Enterprise.
+6. Never place bootstrap material or static secret values in browser state.
 
-1. Use AppRole to authenticate the backend to Vault OSS; never send Vault tokens, RoleIDs, or
-   SecretIDs to the browser.
-2. Obtain dynamic credentials from `database/creds/backend-app`. Implement a credential provider
-   that validates a new connection pool, atomically makes it active, and gracefully drains the old
-   pool.
-3. Use `transit/encrypt/customer-data` and `transit/decrypt/customer-data` for demo record values.
-   Persist an application envelope that identifies `vault-oss`, the key name, key version metadata,
-   and the Vault ciphertext; do not rely on `vault:v1:` to identify the cluster.
-4. Obtain a certificate through `pki/issue/backend-app` and support reload without terminating the
-   backend process.
-5. Provide CRUD endpoints backed by the existing `demo_items` table.
-6. Provide health and proof endpoints that reveal only safe operational facts: active Vault label,
-   database identity prefix, lease TTL, certificate issuer/expiry, ciphertext counts, and request
-   error metrics.
-7. Build a compact frontend that visualizes the three locks—PKI, database identity, and Transit—so
-   the same UI can later show OSS and Enterprise side by side.
-8. Include continuous tests for AppRole login, credential rotation/pool draining, Transit envelope
-   routing, certificate reload, and absence of plaintext or credentials in logs/API responses.
-9. Keep the frontend and backend ports localhost-only and choose unused ports after checking the
-   live host/container port inventory.
-
-Do not add Vault Enterprise yet. First prove the full application baseline against OSS and record
-repeatable zero-error behavior that the migration phases can compare against.
+Update API tests and docs/10_api_reference.md. Run npm test --prefix app/backend and
+./scripts/verify-app.sh when the local stacks are available.
+```

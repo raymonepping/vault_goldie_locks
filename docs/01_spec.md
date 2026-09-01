@@ -1,321 +1,218 @@
-# Technical Specification: Changing the Locks — Migrating Application Trust from Vault OSS to Vault Enterprise
+# Changing the Locks — implemented specification
 
-> Implementation status: the operational Vault OSS Phase 1 baseline is documented in
-> [02_phase1_oss_baseline.md](./02_phase1_oss_baseline.md), and its connected application is
-> documented in [03_phase1_application.md](./03_phase1_application.md). The Enterprise migration
-> landing zone and staged cutover contract are documented in
-> [04_enterprise_migration.md](./04_enterprise_migration.md). The implemented, operational
-> cutover is documented in [05_enterprise_cutover.md](./05_enterprise_cutover.md).
-> The implemented reverse migration and no-lock-in proof are documented in
-> [06_bidirectional_portability.md](./06_bidirectional_portability.md).
-> Static KV-v2 state migration through separate least-privilege identities is documented in
-> [07_vault_airlock.md](./07_vault_airlock.md).
+## Purpose
 
-## 1. Executive Summary & Overview
+Changing the Locks is a local trust-migration laboratory. A continuously running application moves
+between an independent HashiCorp Vault OSS trust plane and the `app-production/` namespace in a
+Vault Enterprise reference stack. The application changes its PKI issuer, dynamic database
+identity, Transit encryption authority, application configuration, and static KV state without
+copying non-exportable keys or persisting migration plaintext.
 
-### 1.1 Core Metaphor & Thesis
-The architectural metaphor is direct and intuitive:
-> **"The application stays in the house. Vault changes the locks, replaces the keys, and invalidates the old ones."**
+The project also performs the complete reverse transition. Vault Enterprise is never retired,
+stopped, sealed, deleted, or degraded; only this application's namespace-scoped client can be
+deactivated after returning to OSS.
 
-The demonstration validates that modern cloud applications do not need to own, persist, or orchestrate key migrations. Instead, the application consumes secrets and trust dynamically from HashiCorp Vault. When migrating from Vault Open Source (OSS) to a fresh Vault Enterprise (ENT) deployment, all cryptographic and authentication anchors ("locks") are replaced in a live environment without incurring application downtime, dropped transactions, or credential leaks.
+> The application stays in the house. Vault changes the locks, replaces the keys, and invalidates
+> the old ones. AirLock moves the valuables that cannot be regenerated.
 
-### 1.2 The Three Locks
-The demo isolates and rotates three core trust primitives:
+## Implemented scope
 
-| Lock Primitive | Vault Subsystem | Migration Challenge | Zero-Downtime Strategy |
-| :--- | :--- | :--- | :--- |
-| **Lock 1: PKI / TLS** | Vault PKI Secrets Engine | Client trust store and intermediate CA chain validation | Overlapping CA trust, cross-signed intermediates, manual chain overrides, rolling cert refresh |
-| **Lock 2: Database Credentials** | Vault Database Secrets Engine | Active connection state and non-migrating lease lifecycles | Dual connection pools, Vault Agent template file-watch, graceful pool drain, lease revocation |
-| **Lock 3: Application Data Encryption** | Vault Transit Secrets Engine | Non-exportable keys across independent clusters | Application-level envelope routing (`vault-cluster/key/vN`), new-write / dual-read, memory-only decrypt-and-re-encrypt |
+| Capability | OSS | Enterprise | Migration method |
+|---|---|---|---|
+| Application identity | AppRole | Namespace-scoped AppRole | Re-authenticate independently |
+| PKI | OSS root and issuance role | Enterprise root and issuance role | Overlapping CA bundle and in-process TLS reload |
+| Database credentials | Dynamic `v-oss-*` roles | Dynamic `v-ent-*` roles | Validate new pool, atomic swap, drain and revoke old lease |
+| Transit | Non-exportable `customer-data` key | Independent non-exportable key | New-write switch, dual-read envelopes, in-memory re-encryption |
+| Application config | KV v2 | Namespace KV v2 | Switch configured authority after gates pass |
+| Static KV state | Versioned KV v2 values | Versioned namespace KV v2 values | AirLock current/all-version transfer and immutable proof |
+| Migration state | Controller-owned KV v2 | Mirrored controller-owned KV v2 | Schema v4 newest-copy bootstrap |
 
-### 1.3 Key Architectural Distinction: Fresh Enterprise vs. In-Place Upgrade
-- **In-Place Upgrade (Storage Retained):** Preserves Raft storage, barrier keys, mount paths, leases, and tokens. This demonstrates enterprise binary licensing and feature unlocking, but does not exercise a true cryptographic lock replacement.
-- **Fresh Vault Enterprise Cluster (Isolated Trust Boundary):** Stood up as a clean cluster alongside OSS. Leases, tokens, and non-exportable Transit keys do not transfer automatically. This demonstrates absolute trust migration, zero-downtime cutover, and definitive revocation of the legacy trust plane.
+The project does not claim implementation of k6, Grafana, Vault Agent templates, auto-unseal,
+Control Groups, Sentinel, quotas, HSM-backed keys, or replication. Those appeared in early research
+but are not part of the current local demonstration.
 
-### 1.4 Enterprise availability invariant
+## Trust planes and endpoints
 
-Vault Enterprise is a permanent, always-available platform in this laboratory. No forward, reverse,
-reset, replay, or cleanup workflow may seal, stop, retire, delete, or degrade the Enterprise cluster,
-its `app-production/` namespace, engines, keys, or administrative access.
+```text
+Browser
+  |
+  | http://127.0.0.1:8240
+  v
+nginx frontend
+  |
+  | verified HTTPS to backend.local:3443
+  v
+Goldie Locks backend -------------------------- PostgreSQL
+  |                                                  |
+  | AppRole / PKI / Database / Transit / KV          | Transit envelopes only
+  +---------------- Vault OSS ------------------------+
+  |
+  +---------------- Vault Enterprise
+                         namespace: app-production/
 
-When the application moves back to OSS, only the Goldie Locks Enterprise application client may be
-deactivated. This is a local runtime action: its in-memory token is cleared and further application
-requests to Enterprise are blocked until the client authenticates again. Vault Enterprise itself
-remains healthy, available, and unchanged.
-
----
-
-## 2. Architecture & System Topologies
-
-### 2.1 Component Topology Diagram
-
-```mermaid
-flowchart TB
-    subgraph Traffic["Workload & Verification"]
-        K6["k6 Continuous Load Generator"]
-        GF["Grafana Metrics & Live Telemetry"]
-    end
-
-    subgraph AppPlane["Application Runtime Plane"]
-        APP["Backend Application Engine"]
-        VA["Vault Agent (Sidecar / Process)"]
-        CP["Credential Provider (File Watcher & Pool Manager)"]
-        MIG["Transit Migration Worker (Ephemeral Dual-Trust)"]
-        APP --- VA
-        APP --- CP
-        APP --- MIG
-    end
-
-    subgraph TargetDB["Data Layer"]
-        DB[(PostgreSQL / MySQL Database)]
-    end
-
-    subgraph VaultOSS["Legacy Cluster: Vault OSS"]
-        OSS_PKI["PKI Engine (oss-ca-v1)"]
-        OSS_DB["Database Engine (Dynamic v-oss-*)"]
-        OSS_TR["Transit Engine (oss-key:v1, Non-Exportable)"]
-    end
-
-    subgraph VaultENT["Target Cluster: Vault Enterprise"]
-        subgraph NS["Namespace: /app-production"]
-            ENT_PKI["PKI Engine (ent-ca-v1 / Cross-Signed)"]
-            ENT_DB["Database Engine (Dynamic v-ent-*, Auto-Root-Rotate)"]
-            ENT_TR["Transit Engine (ent-key:v1)"]
-            ENT_CG["Control Groups & Sentinel Policies"]
-            ENT_REP["Performance Replication Ready"]
-        end
-    end
-
-    K6 -->|HTTP / TLS Traffic| APP
-    APP -->|Dynamic Creds & Pool Swaps| DB
-    VA -.->|AppRole Auth & Templates| VaultOSS
-    VA -.->|AppRole Auth & Templates| VaultENT
-    APP -->|Decrypt Legacy Records| OSS_TR
-    APP -->|Encrypt New Records| ENT_TR
-    MIG -->|Walk & Migrate Ciphertext| DB
-    MIG -->|OSS Decrypt -> Memory -> ENT Encrypt| ENT_TR
-    MIG -->|OSS Decrypt| OSS_TR
-    APP -.->|Metrics Export| GF
-    DB -.->|Telemetry| GF
-    VaultOSS -.->|Audit / Leases| GF
-    VaultENT -.->|Audit / Leases| GF
+Goldie Locks backend -- private control channel --> AirLock service
+                                                      |
+                                                      +-- ephemeral worker
+                                                      +-- scoped Vault identities
+                                                      +-- immutable proof/<runId>
 ```
 
-### 2.2 System Components & Responsibilities
+Host-published project ports:
 
-1. **Backend Application (`backend-service`):**
-   - Implements atomic database connection pool swapping driven by local rendered template updates.
-   - Enforces zero plaintext persistence to disk or log streams.
-   - Parses application-level ciphertext envelopes for intelligent multi-cluster Transit routing.
-2. **Vault Agent Sidecar:**
-   - Handles AppRole authentication against both Vault endpoints during transitional phases.
-   - Renders dynamic database credentials, CA bundles, and certificates via Consul/Vault templates.
-   - Executes atomic atomic signal or file notification when credentials rotate.
-3. **Primary Database (PostgreSQL/MySQL):**
-   - Configured with dedicated Vault admin roles for dynamic user provisioning and lease drops.
-   - Stores user data with Transit-encrypted columns.
-4. **Transit Migration Worker:**
-   - Ephemeral, restricted process with temporary authorization to read OSS Transit and write Enterprise Transit.
-   - Decrypts legacy payload in memory and writes updated enterprise ciphertext envelopes back to the database.
-5. **Observability Stack (k6 + Prometheus + Grafana):**
-   - High-throughput synthetic user load generating continuous create, read, update transactions.
-   - Real-time dashboard capturing p95/p99 latency, error rates, lease counts, connection counts, and migration progress.
+| Port | Bind | Service |
+|---:|---|---|
+| 8220 | `127.0.0.1` | Vault OSS API and UI |
+| 8240 | `127.0.0.1` | Goldie Locks frontend and proxied API |
 
----
+PostgreSQL, the HTTPS backend, and AirLock have no host ports. Enterprise is reached through the
+external `vault-reference-net` network at `vault-haproxy:8210`; its host endpoint is
+`http://127.0.0.1:8210`.
 
-## 3. Staged 6-Phase Migration Spine
+## The three locks
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant K6 as k6 Generator
-    participant App as App + Agent
-    participant DB as Target DB
-    participant OSS as Vault OSS
-    participant ENT as Vault Enterprise
+### PKI/TLS
 
-    Note over K6,ENT: Phase 1: Baseline Execution (OSS Active)
-    K6->>App: Continuous HTTP Requests (TLS)
-    App->>OSS: AppRole Auth & Transit Encrypt
-    App->>DB: DB Queries via OSS Lease (v-oss-user)
+Both CA roots are installed in the nginx trust bundle before cutover. A new leaf certificate is
+issued by the target Vault, validated, and installed with Node's in-process TLS context reload. The
+backend is not restarted for certificate rotation.
 
-    Note over K6,ENT: Phase 2: Enterprise Cluster Stood Up
-    App->>ENT: Validate AppRole & Namespace Mounts
+### Dynamic database identity
 
-    Note over K6,ENT: Phase 3: PKI Trust Migration
-    App->>ENT: Fetch Cross-Signed Certs (Overlap Trust)
-    App->>App: Hot-Reload TLS Certificate Chain
+The target Vault issues a fresh PostgreSQL identity. The backend opens and validates a new pool,
+atomically makes it active, drains the previous pool, and revokes the previous Vault lease. Query
+retry can self-heal an expired or externally revoked active identity once.
 
-    Note over K6,ENT: Phase 4: Dynamic Database Credential Cutover
-    ENT->>DB: Provision Dynamic Identity (v-ent-user)
-    App->>ENT: Vault Agent renders v-ent credentials
-    App->>DB: Establish new pool (v-ent), Drain old pool (v-oss)
-    OSS->>DB: Revoke OSS Lease -> v-oss user dropped
-    App->>DB: Test old credential -> Access Denied (Proof)
+### Transit encryption
 
-    Note over K6,ENT: Phase 5: Transit Encryption Migration
-    App->>ENT: Encrypt incoming writes (ent-key:v1)
-    App->>DB: Write records with 'vault-ent/key/v1' envelope
-    loop Background Worker Batch Decrypt-and-Re-encrypt
-        App->>DB: Select OSS Ciphertext
-        App->>OSS: Decrypt (oss-key:v1) in RAM
-        App->>ENT: Encrypt (ent-key:v1)
-        App->>DB: Update ciphertext envelope to Enterprise
-    end
+The two `customer-data` keys are intentionally independent and non-exportable. PostgreSQL stores an
+unambiguous envelope:
 
-    Note over K6,ENT: Phase 6: Decommission OSS
-    OSS->>OSS: Revoke Tokens, Invalidate Mounts, Seal Cluster
-    K6->>App: Traffic remains 100% healthy, 0 errors
+```text
+vault-transit://<cluster>/<namespace>/<key>/vault:vN:<ciphertext>
 ```
 
-### Phase 1: Baseline Operation (Vault OSS)
-- **State:** Application is registered via AppRole to Vault OSS.
-- **PKI:** Serving TLS via `oss-ca-v1` issued certificates.
-- **Database:** Vault Agent renders dynamic PostgreSQL user `v-oss-<uuid>` with a 1-hour TTL.
-- **Transit:** Customer PII encrypted with `oss-key:v1` (non-exportable).
-- **Validation:** k6 load generator runs continuously at steady state (50–100 RPS). Error rate = 0%.
+New writes switch immediately. Reads route by envelope. Existing records are decrypted through the
+source Vault and immediately encrypted through the target Vault in process memory; plaintext is not
+written to PostgreSQL, disk, logs, or migration evidence.
 
-### Phase 2: Staged Enterprise Infrastructure
-- **State:** Fresh Vault Enterprise cluster initialized with automated license provisioning and auto-unseal (AWS KMS / Azure Key Vault / GCP KMS / Transit unseal).
-- **Enterprise Features Enabled:**
-  - Application dedicated namespace (`/app-production`).
-  - Namespace-scoped AppRole, PKI, Database, and Transit engines.
-  - Audit logging to secure destination.
-- **Validation:** Application verifies network connectivity and AppRole credentials against Enterprise without routing operational traffic.
+## AirLock static KV migration
 
-### Phase 3: Lock 1 — PKI & TLS Migration
-- **Mechanism:**
-  - Enterprise Root CA or Intermediate CA established.
-  - Cross-signed intermediate certificates generated to enable mutual validation between the old and new trust chains.
-  - Client trust stores updated with the Enterprise CA bundle.
-  - Vault Agent template renders new certificate bundle with `manual_chain` override.
-  - Application reloads TLS listener without process restart.
-- **Verification:** Continuous HTTPS transactions continue with zero TLS handshake errors or client disconnects.
+Static KV values are state rather than engine configuration. AirLock handles only the fixed subtree:
 
-### Phase 4: Lock 2 — Dynamic Database Credentials Cutover
-- **Mechanism:**
-  - Vault Enterprise Database Secrets Engine configured with automated root rotation and connection templates.
-  - Vault Agent switches template query to Enterprise mount, rendering dynamic user `v-ent-<uuid>`.
-  - Application credential provider notices file modification, initializes secondary connection pool with `v-ent-*`, marks it primary, and initiates graceful drain of the `v-oss-*` pool.
-  - OSS dynamic leases reach expiration or are explicitly revoked via `vault lease revoke -prefix database/creds/`.
-- **The Proof Moment:**
-  - Attempting explicit database connection with the revoked `v-oss-*` credentials returns `FATAL: role "v-oss-..." does not exist` or `password authentication failed`.
-  - Application database traffic remains 100% uninterrupted on `v-ent-*`.
+```text
+secret/changing-locks/static/**
+```
 
-### Phase 5: Lock 3 — Transit Encryption Migration (The Locked-Room Challenge)
-- **Mechanism:**
-  - *Constraint:* OSS Transit key was intentionally generated as non-exportable; keys cannot be exported via API.
-  - *Write Strategy:* Application immediately routes all new write encryptions to Enterprise Transit (`ent-key:v1`).
-  - *Read Strategy (Dual-Read Routing):* Application inspects ciphertext envelope prefix:
-    - If `vault-oss/customer-data/...` -> route decryption to Vault OSS.
-    - If `vault-ent/customer-data/...` -> route decryption to Vault Enterprise.
-  - *Background Migration Process:* Ephemeral worker iterates over database rows containing `vault-oss` prefixes:
-    1. Read encrypted row.
-    2. Decrypt in-memory via Vault OSS Transit endpoint.
-    3. Re-encrypt in-memory via Vault Enterprise Transit endpoint.
-    4. Write updated ciphertext envelope (`vault-ent/...`) back to database.
-    5. Plaintext is never written to disk, swap, or log files.
-- **Verification:** Grafana gauge tracks legacy OSS ciphertexts decrementing to exactly 0.
+The operator selects `current` or `all` recoverable versions. AirLock uses separate reader, writer,
+verifier, and create-only attestor identities, one path/version at a time. A hardened private
+service forks a short-lived worker and returns only value-free evidence.
 
-### Phase 6: Decommissioning & Retirement of Vault OSS
-- **Mechanism:**
-  - Revoke all remaining OSS tokens and lease prefixes.
-  - Seal Vault OSS cluster (`vault operator seal`).
-  - Terminate OSS daemon / container.
-- **Verification:**
-  - k6 load test logs 0 dropped requests across the entire cutover.
-  - Enterprise audit logs demonstrate complete governance capture under the dedicated namespace.
+Every successful run creates an immutable artifact in both Vaults:
 
----
+```text
+secret/changing-locks/airlock-proof/<runId>
+```
 
-## 4. Technical Architecture Details & Corrections
+The migration controller must read the exact artifact named in the KV cutover request, confirm its
+direction and verification result, and re-check source version freshness. Migration schema v4 stores
+only `airlock_run_id`; it does not store a forgeable proof body.
 
-### 4.1 Application-Level Ciphertext Envelope Specification
-To eliminate ambiguity when managing multiple Transit keys and clusters, ciphertext must never rely solely on Vault's standard `vault:v1:` prefix.
+## Identity and control-plane separation
 
-#### Structured JSON Envelope
+| Principal | Allowed responsibility |
+|---|---|
+| Application AppRole | Config read, Transit encrypt/decrypt, PKI issue, DB credentials and lease revoke |
+| Migration controller | Migration state read/write and immutable proof read |
+| AirLock reader | Selected static KV read/list |
+| AirLock writer | Selected static KV create/update |
+| AirLock verifier | Destination static KV read/list |
+| AirLock attestor | Proof path create only |
+
+Application AppRoles have no access to migration state, static AirLock payloads, or proof paths.
+AirLock credentials are mounted only in the private AirLock container. The backend remains the
+migration-controller process, so full backend process compromise remains inside the controller
+trust boundary; ordinary application-token compromise does not.
+
+## Migration state schema v4
+
+The controller mirrors state to:
+
+```text
+OSS:        secret/changing-locks/migration
+Enterprise: app-production/secret/changing-locks/migration
+```
+
+Fields:
+
 ```json
 {
-  "provider": "vault-transit",
-  "cluster": "vault-ent",
-  "namespace": "app-production",
-  "key_name": "customer-pii",
-  "key_version": 1,
-  "ciphertext": "vault:v1:8xT...g=="
+  "version": 4,
+  "pki": "oss | enterprise",
+  "database": "oss | enterprise",
+  "transit_writes": "oss | enterprise",
+  "kv": "oss | enterprise",
+  "oss_retired": false,
+  "enterprise_client_disabled": false,
+  "direction": "to-enterprise | to-oss",
+  "airlock_run_id": "uuid | null",
+  "updated_at": "ISO-8601"
 }
 ```
 
-#### Compact URN Envelope
-```text
-vault-transit://vault-ent/app-production/customer-pii/vault:v1:8xT...g==
-```
+At startup the controller reads both copies, selects the newest timestamp, configures all runtime
+authorities, and only then disables an inactive application client.
 
-### 4.2 Application Dynamic Connection Pool Swapping
-The backend application implements an atomic credential provider:
-- **Watcher:** Inotify / fsnotify watcher monitoring `/vault/secrets/database.json`.
-- **Atomic Pool Switch:**
-  1. Parse new JSON credentials (`username`, `password`).
-  2. Instantiate new Connection Pool $P_{new}$ and execute validation ping (`SELECT 1`).
-  3. Atomically update primary active pool reference ($P_{active} \leftarrow P_{new}$).
-  4. Signal graceful shutdown on $P_{old}$ (allows in-flight queries to finish; rejects new queries; closes when idle).
+## Forward transition
 
----
+1. Validate and, if necessary, reactivate the Enterprise application client.
+2. Issue and hot-reload the Enterprise certificate.
+3. Validate and swap to an Enterprise-issued database pool; revoke OSS lease.
+4. Switch new Transit writes to Enterprise.
+5. Re-encrypt all OSS Transit envelopes through Enterprise.
+6. Run AirLock OSS → Enterprise using current or all-version policy.
+7. Cut over KV using the exact fresh immutable AirLock `runId`.
+8. Close the application's OSS runtime route.
 
-## 5. Vault Enterprise Differentiation & Governance Anchors
+## Reverse transition
 
-Beyond namespaces, the demonstration showcases high-value enterprise governance controls:
+1. Reactivate the retained OSS application client.
+2. Issue and hot-reload the OSS certificate.
+3. Validate and swap to an OSS-issued database pool; revoke Enterprise lease.
+4. Switch new Transit writes to OSS.
+5. Re-encrypt all Enterprise Transit envelopes through OSS.
+6. Run AirLock Enterprise → OSS.
+7. Cut over KV using the exact reverse proof `runId`.
+8. Deactivate only the Goldie Locks Enterprise application client.
 
-| Feature | OSS Capability | Enterprise Capability Demonstrated |
-| :--- | :--- | :--- |
-| **Namespaces** | Flat single-tenant mount space | Multi-tenant tenant boundary (`/app-production`) with delegated administration |
-| **Root DB Credential Rotation** | Manual or custom external script | Automated scheduled root rotation without downtime |
-| **Control Groups** | Not available | Multi-party authorization required before executing critical cryptographic export/seal actions |
-| **Lease Count Quotas** | Not available | Rate and lease limits preventing runaway dynamic secret generation |
-| **HSM / Managed Keys (PKI)** | Software-only software keys on disk/raft | PKI intermediate CA backed by Cloud KMS / HSM managed key |
-| **Performance Replication** | Not available | Scalable read-token and dynamic secret generation across multi-region nodes |
+Vault Enterprise and `app-production/` remain initialized, unsealed, healthy, and available.
 
----
+## Security invariants
 
-## 6. Live Demonstration Script & UI Design
+- No Vault token, RoleID, SecretID, database password, lease ID, private key, or static KV value is
+  returned to the browser or intentionally logged.
+- Static KV plaintext exists transiently only in the ephemeral AirLock worker heap.
+- Transit migration plaintext exists transiently only in the trusted backend migration path.
+- Node.js does not guarantee memory zeroization; the project claims short lifetimes, practical
+  mutable-buffer overwrite, dropped references, process termination, disabled core dumps, and no
+  persistent secret-bearing output.
+- Proof evidence contains paths, version mappings, counts, timestamps, Boolean outcomes, and Vault
+  audit request IDs—not values or HMACs.
+- Enterprise infrastructure is never retired or harmed by application portability workflows.
 
-### 6.1 Demonstration Control Dashboard
-The live UI features a centralized interactive visual lock state alongside real-time telemetry:
+## Acceptance criteria
 
-```
-+-------------------------------------------------------------------------------+
-|                       VAULT TRUST MIGRATION DASHBOARD                        |
-|                                                                               |
-|   [ 🔒 OSS LOCK ENGAGED ]  ========>>>  [ 🔒 ENTERPRISE LOCK ACTIVE ]         |
-|                                                                               |
-|   +-----------------------+-----------------------+-----------------------+   |
-|   | 1. PKI TLS Status     | 2. DB Credential Pool | 3. Transit Records    |   |
-|   | Issuer: ent-ca-v1     | Active: v-ent-user-89 | OSS Ciphertext: 0     |   |
-|   | Handshake Err: 0      | OSS Leases: REVOKED   | ENT Ciphertext: 1,420 |   |
-|   +-----------------------+-----------------------+-----------------------+   |
-|                                                                               |
-|   LIVE PROOF & METRICS                                                        |
-|   * HTTP 200 OK: 100.0%       * p95 Latency: 4.2ms     * Plaintext Leaks: 0   |
-|   * Old DB Auth Test: [ ACCESS DENIED - PROOF VERIFIED ]                      |
-|   * Vault OSS Status: [ SEALED / TERMINATED ]                                 |
-+-------------------------------------------------------------------------------+
-```
+The implementation is complete when:
 
-### 6.2 Step-by-Step Operator Actions
-1. **`01_start_baseline`**: Start backend application and launch continuous k6 traffic against Vault OSS.
-2. **`02_provision_enterprise`**: Stand up Enterprise cluster, configure namespaces, AppRoles, and policies.
-3. **`03_cutover_pki`**: Distribute cross-signed CA, rotate app certificate via Vault Agent, reload listener.
-4. **`04_cutover_database`**: Render Enterprise dynamic credentials, swap connection pools, revoke OSS leases.
-5. **`05_verify_old_db_revocation`**: Execute verification script showing immediate failure of old `v-oss-*` credential.
-6. **`06_migrate_transit`**: Enable Enterprise Transit writes, execute dual-read background migration worker.
-7. **`07_airlock_kv`**: Push current or all recoverable static KV-v2 versions through the isolated AirLock worker and require an exact immutable per-run proof.
-8. **`08_retire_oss_client`**: Close only the application's OSS runtime route and verify uninterrupted traffic; retain OSS for the reverse portability demonstration.
+1. `./scripts/verify-vault-oss.sh` passes.
+2. `./scripts/verify-airlock-policies.sh` proves principal separation on both Vaults.
+3. `./scripts/verify-airlock.sh` proves matching value-free inventories and immutable schema-v4
+   evidence.
+4. `./scripts/verify-app.sh` proves CRUD, encrypted persistence, Transit routing, pool rotation and
+   revocation, and in-process TLS reload.
+5. A nonexistent proof `runId` is rejected and the exact fresh proof is accepted at KV cutover.
+6. The forward and reverse workflows complete without stopping Vault Enterprise.
 
----
+## Documentation map
 
-## 7. Metrics, Verification, & Success Criteria
-
-1. **Traffic Continuity:** Error rate during entire run remains exactly **0.00%**.
-2. **Latency Degradation:** p99 latency during credential swap and Transit re-encryption stays below threshold (< 25ms delta).
-3. **Lease Lifecycle Proof:** Active OSS database leases reach 0; database verification queries using old credentials return authorization failure.
-4. **Data Integrity:** 100% of database records re-encrypted with `ent-key:v1` and decipherable only by Vault Enterprise.
-5. **Controlled Plaintext Invariant:** Static KV plaintext may exist only transiently in AirLock process memory. It never becomes a file, environment variable, command argument, log field, HTTP response, frontend value, or persistent migration record.
+See [docs/README.md](./README.md) for canonical reading order, runbooks, API details, and historical
+input provenance.

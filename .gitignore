@@ -30,5 +30,6 @@ id_ed25519
 *.jsonl
 input/*
 !input/.gitkeep
+!input/*.md
 output/*
 !output/.gitkeep

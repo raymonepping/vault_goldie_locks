@@ -1,116 +1,38 @@
-# Phase 4: bidirectional portability and OSS return
+# Phase 4: Enterprise to OSS return
 
-## Outcome
+The reverse path proves application portability without exporting Transit keys and without harming
+Vault Enterprise. It replaces each Enterprise-backed application authority with fresh OSS trust.
 
-Goldie Locks has completed a genuine Vault Enterprise-to-OSS reverse migration. This is not a
-configuration reset: each trust primitive was replaced and every Enterprise Transit ciphertext was
-decrypted through Enterprise and re-encrypted through OSS in memory.
+## Sequence
 
-Current live state:
+1. Reactivate and authenticate the retained OSS target.
+2. Issue through OSS PKI and reload the overlapping trust context.
+3. Validate and activate a fresh OSS database pool, then revoke the Enterprise lease.
+4. Switch new Transit writes to OSS while retaining Enterprise reads.
+5. Decrypt Enterprise envelopes and re-encrypt them through OSS in bounded, memory-only batches.
+6. Run AirLock from Enterprise to OSS in `current` or `all` history mode.
+7. Supply that exact destination proof `runId` and restore OSS KV authority.
+8. Deactivate only the Goldie Locks Enterprise application client.
 
-| Primitive | Authority | Proof |
-|---|---|---|
-| Application configuration | OSS KV | `environment=oss-baseline`, `active_vault=oss` |
-| Backend TLS | OSS PKI | Issuer is `Changing the Locks OSS Root CA` |
-| PostgreSQL pool | OSS Database Secrets | Active identity is `v-oss-backend-…`; Enterprise lease was revoked |
-| New encryption | OSS Transit | Envelope is `vault-transit://vault-oss/root/customer-data/...` |
-| Stored ciphertext | OSS Transit | Enterprise envelope count is zero |
-| Vault Enterprise | Available and unchanged | Cluster, namespace, engines, and data remain online |
-| Goldie Locks Enterprise client | Inactive | Only the namespace-scoped client is disabled after restart |
-
-The Vault Enterprise server and namespace remain online and intact for the next forward
-demonstration. The running application simply does not use Enterprise for KV, PKI, database
-credentials, encryption, or decryption while its client is inactive.
-
-## Non-negotiable Enterprise availability invariant
-
-Reverse migration never retires Vault Enterprise. The application and automation do not:
-
-- seal or stop Enterprise Vault nodes;
-- delete or disable `app-production/`;
-- disable Enterprise secrets engines or authentication mounts;
-- revoke cluster administration identities;
-- remove Enterprise data, keys, issuers, or database roles.
-
-The final reverse action only clears Goldie Locks' in-memory Enterprise token and marks that local
-client inactive. Vault Enterprise remains healthy and immediately reusable by re-authenticating the
-same namespace-scoped application client.
-
-## Why this is a no-lock-in proof
-
-Vault Transit keys are intentionally non-exportable. Portability therefore does not mean copying an
-Enterprise key into OSS. The reverse worker performs:
-
-```text
-PostgreSQL Enterprise envelope
-  -> Enterprise Transit decrypt
-  -> plaintext held only in process memory
-  -> OSS Transit encrypt
-  -> atomic PostgreSQL envelope replacement
-```
-
-After the Enterprise count reaches zero, Enterprise access can be closed without making any record
-unreadable. PKI and dynamic database identities are similarly replaced rather than transferred.
-
-## Portable control state
-
-Migration state is mirrored to both locations while both clients are active:
-
-```text
-Vault OSS:        secret/changing-locks/migration
-Vault Enterprise: app-production/secret/changing-locks/migration
-```
-
-Each state document includes an ISO timestamp. On startup the backend reads both available copies
-and selects the newest. It then bootstraps PKI, database, Transit, and KV from the recorded authority
-before disabling the retired client. Consequently, moving back to OSS does not leave a hidden
-runtime dependency on Enterprise KV.
-
-## Frontend workflow
-
-Open <http://127.0.0.1:8240/#migration>. The **Enterprise → OSS** portability section contains real,
-backend-gated controls:
-
-1. Reactivate and validate OSS.
-2. Replace Enterprise PKI with OSS PKI using overlapping trust.
-3. Validate and atomically swap to an OSS-issued database pool, then revoke Enterprise credentials.
-4. Switch all new Transit writes to OSS.
-5. Reverse-migrate Enterprise ciphertext batches until the counter reaches zero.
-6. Return current or all recoverable static KV versions through AirLock and verify them in OSS.
-7. Restore OSS KV configuration authority after the AirLock proof passes.
-8. Deactivate only the Goldie Locks Enterprise client; Vault Enterprise remains available.
-
-The reverse section is now complete. The forward **OSS → Enterprise** section is reset and ready for
-the operator to perform manually. Its first Enterprise action automatically reactivates the retained
-namespace-scoped client.
-
-## Automated reverse orchestration
-
-The same sequence can be performed idempotently from the command line:
+Run the idempotent scripted return workflow with:
 
 ```bash
 ./scripts/reset-migration-demo.sh
 ```
 
-Despite its historical filename, this script no longer resets flags. It calls each reverse API,
-walks every Enterprise ciphertext batch, and refuses final client deactivation until all backend
-gates pass.
+## What portability means here
 
-## Verification
+Transit keys remain non-exportable. A record therefore moves by decrypting with the source Vault
+and encrypting with the destination Vault while plaintext exists briefly in process memory. Static
+KV follows the same controlled-boundary principle through AirLock. Engines, policies, roles, and
+issuers are recreated rather than copied as opaque storage.
 
-The authority-aware verifier passes with only the Enterprise application client inactive:
+## Enterprise remains available
 
-```bash
-./scripts/verify-app.sh
-```
+The reverse workflow never seals or stops Enterprise nodes, removes `app-production/`, disables
+engines or auth mounts, deletes data, or revokes administrative identities. Its final action clears
+only this application's Enterprise runtime client. Revalidation can reconnect it for another
+forward run.
 
-It proves OSS Transit persistence, CRUD, dynamic database rotation and revocation, PKI live reload,
-zero plaintext persistence/logging, and zero application errors. The backend was restarted before
-verification to prove the OSS state is independently recoverable.
-
-AirLock has its own value-free verifier:
-
-```bash
-./scripts/verify-airlock.sh
-./scripts/verify-airlock-policies.sh
-```
+The current authority is mutable operational state. Confirm it in the UI or `GET /api/status`
+rather than treating this document as a live-state assertion.

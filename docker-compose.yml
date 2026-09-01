@@ -1,0 +1,183 @@
+services:
+  vault-oss:
+    image: hashicorp/vault:2.0.4
+    container_name: vault-oss
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "127.0.0.1:8220:8200"
+    environment:
+      VAULT_ADDR: "http://127.0.0.1:8200"
+    volumes:
+      - ./config/vault-oss/config.hcl:/vault/config/config.hcl:ro
+      - vault-oss-data:/vault/file
+      - vault-oss-audit:/vault/logs
+    command: ["server"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - vault-oss-net
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: vault-goldie-locks-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: changing_locks
+      POSTGRES_USER: vaultadmin
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    secrets:
+      - postgres_admin_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./config/postgres/001-schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vaultadmin -d changing_locks"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      vault-oss-net:
+      vault-reference-net:
+        aliases:
+          - goldie-postgres
+
+  airlock:
+    build:
+      context: ./app/backend
+    container_name: vault-goldie-locks-airlock
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
+    command: ["node", "src/airlock-service.js"]
+    environment:
+      AIRLOCK_PORT: "3555"
+      AIRLOCK_CONTROL_TOKEN_FILE: "/run/airlock-control/token"
+      VAULT_ADDR: "http://vault-oss:8200"
+      VAULT_ENT_ADDR: "http://vault-haproxy:8210"
+      VAULT_ENT_NAMESPACE: "app-production"
+      VAULT_OSS_AIRLOCK_READER_FILE: "/run/vault-bootstrap/vault-oss-airlock-reader.json"
+      VAULT_OSS_AIRLOCK_WRITER_FILE: "/run/vault-bootstrap/vault-oss-airlock-writer.json"
+      VAULT_OSS_AIRLOCK_VERIFIER_FILE: "/run/vault-bootstrap/vault-oss-airlock-verifier.json"
+      VAULT_OSS_AIRLOCK_ATTESTOR_FILE: "/run/vault-bootstrap/vault-oss-airlock-attestor.json"
+      VAULT_ENT_AIRLOCK_READER_FILE: "/run/vault-bootstrap/vault-ent-airlock-reader.json"
+      VAULT_ENT_AIRLOCK_WRITER_FILE: "/run/vault-bootstrap/vault-ent-airlock-writer.json"
+      VAULT_ENT_AIRLOCK_VERIFIER_FILE: "/run/vault-bootstrap/vault-ent-airlock-verifier.json"
+      VAULT_ENT_AIRLOCK_ATTESTOR_FILE: "/run/vault-bootstrap/vault-ent-airlock-attestor.json"
+    volumes:
+      - ./.secrets/airlock-control-token:/run/airlock-control/token:ro
+      - ./.secrets/vault-oss-airlock-reader.json:/run/vault-bootstrap/vault-oss-airlock-reader.json:ro
+      - ./.secrets/vault-oss-airlock-writer.json:/run/vault-bootstrap/vault-oss-airlock-writer.json:ro
+      - ./.secrets/vault-oss-airlock-verifier.json:/run/vault-bootstrap/vault-oss-airlock-verifier.json:ro
+      - ./.secrets/vault-oss-airlock-attestor.json:/run/vault-bootstrap/vault-oss-airlock-attestor.json:ro
+      - ./.secrets/vault-ent-airlock-reader.json:/run/vault-bootstrap/vault-ent-airlock-reader.json:ro
+      - ./.secrets/vault-ent-airlock-writer.json:/run/vault-bootstrap/vault-ent-airlock-writer.json:ro
+      - ./.secrets/vault-ent-airlock-verifier.json:/run/vault-bootstrap/vault-ent-airlock-verifier.json:ro
+      - ./.secrets/vault-ent-airlock-attestor.json:/run/vault-bootstrap/vault-ent-airlock-attestor.json:ro
+    depends_on:
+      vault-oss:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3555/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    networks:
+      - vault-oss-net
+      - vault-reference-net
+
+  backend:
+    build:
+      context: ./app/backend
+    container_name: vault-goldie-locks-backend
+    restart: unless-stopped
+    environment:
+      VAULT_ADDR: "http://vault-oss:8200"
+      VAULT_APPROLE_FILE: "/run/vault-bootstrap/vault-oss-approle.json"
+      VAULT_ENT_ADDR: "http://vault-haproxy:8210"
+      VAULT_ENT_NAMESPACE: "app-production"
+      VAULT_ENT_APPROLE_FILE: "/run/vault-bootstrap/vault-ent-approle.json"
+      VAULT_OSS_CONTROLLER_FILE: "/run/vault-bootstrap/vault-oss-controller.json"
+      VAULT_ENT_CONTROLLER_FILE: "/run/vault-bootstrap/vault-ent-controller.json"
+      AIRLOCK_ADDR: "http://airlock:3555"
+      AIRLOCK_CONTROL_TOKEN_FILE: "/run/airlock-control/token"
+      POSTGRES_HOST: "postgres"
+      POSTGRES_DATABASE: "changing_locks"
+      BACKEND_PORT: "3443"
+      LOG_LEVEL: "info"
+    volumes:
+      - ./.secrets/vault-oss-approle.json:/run/vault-bootstrap/vault-oss-approle.json:ro
+      - ./.secrets/vault-ent-approle.json:/run/vault-bootstrap/vault-ent-approle.json:ro
+      - ./.secrets/vault-oss-controller.json:/run/vault-bootstrap/vault-oss-controller.json:ro
+      - ./.secrets/vault-ent-controller.json:/run/vault-bootstrap/vault-ent-controller.json:ro
+      - ./.secrets/airlock-control-token:/run/airlock-control/token:ro
+    depends_on:
+      vault-oss:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      airlock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - vault-oss-net
+      - vault-reference-net
+
+  frontend:
+    build:
+      context: ./app/frontend
+    container_name: vault-goldie-locks-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8240:8080"
+    volumes:
+      - ./.secrets/vault-trust-bundle.pem:/etc/nginx/ca/vault-trust-bundle.pem:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    networks:
+      - vault-oss-net
+
+networks:
+  vault-oss-net:
+    name: vault-oss-net
+    driver: bridge
+  vault-reference-net:
+    name: vault-reference-net
+    external: true
+
+volumes:
+  vault-oss-data:
+    name: vault-oss-data
+  vault-oss-audit:
+    name: vault-oss-audit
+  postgres-data:
+    name: vault-goldie-locks-postgres-data
+
+secrets:
+  postgres_admin_password:
+    file: ./.secrets/postgres-admin-password

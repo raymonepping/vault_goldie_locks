@@ -1,8 +1,8 @@
 # Documentation index
 
-The documents in this directory describe the implemented project. Files in `../input` are research
-and design provenance; files in `../prompts` are reusable instructions. When they disagree, the
-implementation-backed specification and current source code win.
+The documents in this directory describe the fully implemented project. Files in `../input` are
+research and design provenance; files in `../prompts` are reusable maintenance contracts. When they
+disagree with this directory, the implementation-backed specification and current source code win.
 
 ## Recommended reading order
 
@@ -20,12 +20,12 @@ implementation-backed specification and current source code win.
 
 ## Truth and status conventions
 
-- Avoid hard-coding “current authority” in narrative documents. Query `GET /api/status`.
-- `retired OSS` means the Goldie Locks OSS application client is locally disabled; Vault OSS remains
-  available for the reverse demonstration.
-- `deactivated Enterprise client` never means Enterprise Vault is retired. Enterprise must remain
+- Avoid hard-coding "current authority" in narrative documents. Query `GET /api/status`.
+- `retired OSS` means the Goldie Locks OSS application client is locally disabled; Vault OSS
+  remains available for the reverse demonstration.
+- `deactivated Enterprise client` never means Vault Enterprise is retired. Enterprise must remain
   initialized, unsealed, and available.
-- “Memory-only” does not mean zero-plaintext computation or guaranteed garbage-collected-memory
+- "Memory-only" does not mean zero-plaintext computation or guaranteed garbage-collected-memory
   zeroization.
 - An AirLock proof is authoritative only when read from
   `secret/changing-locks/airlock-proof/<runId>`, not when copied into UI or request data.

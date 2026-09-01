@@ -33,3 +33,6 @@ input/*
 !input/*.md
 output/*
 !output/.gitkeep
+
+input/*
+prompts/*

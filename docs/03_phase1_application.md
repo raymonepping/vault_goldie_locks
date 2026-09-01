@@ -34,7 +34,7 @@ boundary. AirLock credentials are not mounted into the backend.
 | `/#locks` | PKI, database, and Transit controls and proofs |
 | `/#records` | Protected-record CRUD and ciphertext routing facts |
 | `/#activity` | Operator timeline and counters |
-| `/#migration` | Forward and reverse migration controls, including AirLock |
+| `/#migration` | Forward/reverse controls and an AirLock transfer chamber with value-free inventory, identity pipeline, immutable proof selection, and version mapping |
 
 ## Verification
 

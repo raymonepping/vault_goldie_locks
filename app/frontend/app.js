@@ -2,6 +2,23 @@ const byId = (id) => document.getElementById(id);
 let allItems = [];
 let editingId = null;
 let latestStatus = null;
+let airlockInventoryDirection = null;
+let airlockInventoryPaths = [];
+let selectedAirlockPaths = new Set();
+const proofStorageKeys = {
+  "to-enterprise": "vault-goldie-locks.airlock-proof.to-enterprise",
+  "to-oss": "vault-goldie-locks.airlock-proof.to-oss",
+};
+const selectedAirlockProofs = {
+  "to-enterprise": sessionStorage.getItem(proofStorageKeys["to-enterprise"]),
+  "to-oss": sessionStorage.getItem(proofStorageKeys["to-oss"]),
+};
+
+function selectAirlockProof(direction, runId) {
+  selectedAirlockProofs[direction] = runId;
+  if (runId) sessionStorage.setItem(proofStorageKeys[direction], runId);
+  else sessionStorage.removeItem(proofStorageKeys[direction]);
+}
 
 function formatDate(value) {
   return value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
@@ -32,6 +49,124 @@ function addActivity(title, detail, kind = "normal") {
   item.append(dot, content);
   list.prepend(item);
   while (list.children.length > 8) list.lastElementChild.remove();
+}
+
+function vaultDisplayName(authority) {
+  return authority === "enterprise" ? "Vault Enterprise" : "Vault OSS";
+}
+
+function directionLabel(direction) {
+  return direction === "to-oss" ? "Enterprise → OSS" : "OSS → Enterprise";
+}
+
+function renderAirlockInventory() {
+  const body = byId("airlock-inventory");
+  body.replaceChildren();
+  if (!airlockInventoryPaths.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "airlock-empty";
+    cell.textContent = airlockInventoryDirection ? "No allowlisted static KV paths found" : "No inventory loaded";
+    row.append(cell);
+    body.append(row);
+    return;
+  }
+  for (const item of airlockInventoryPaths) {
+    const row = document.createElement("tr");
+    const selectCell = document.createElement("td");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = selectedAirlockPaths.has(item.path);
+    checkbox.setAttribute("aria-label", `Move ${item.path}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedAirlockPaths.add(item.path);
+      else selectedAirlockPaths.delete(item.path);
+      byId("airlock-inventory-caption").textContent = `${directionLabel(airlockInventoryDirection)} · ${selectedAirlockPaths.size} of ${airlockInventoryPaths.length} paths selected · values hidden`;
+    });
+    selectCell.append(checkbox);
+    const pathCell = document.createElement("td");
+    pathCell.className = "mono";
+    pathCell.textContent = item.path;
+    const currentCell = document.createElement("td");
+    currentCell.textContent = `v${item.currentVersion}`;
+    const recoverableCell = document.createElement("td");
+    recoverableCell.textContent = item.recoverableVersions;
+    row.append(selectCell, pathCell, currentCell, recoverableCell);
+    body.append(row);
+  }
+}
+
+function mappingText(mappings = []) {
+  if (!mappings.length) return "Already aligned";
+  return mappings.map((item) => `v${item.sourceVersion} → v${item.destinationVersion} ${item.action}`).join(" · ");
+}
+
+function renderAirlock(status) {
+  const proof = status.airlock?.proof;
+  const direction = airlockInventoryDirection || status.migration.direction || "to-enterprise";
+  const source = direction === "to-oss" ? "enterprise" : "oss";
+  const target = direction === "to-oss" ? "oss" : "enterprise";
+  byId("airlock-source").textContent = vaultDisplayName(source);
+  byId("airlock-target").textContent = vaultDisplayName(target);
+  byId("airlock-source-namespace").textContent = source === "enterprise" ? "app-production/ · secret/" : "root · secret/";
+  byId("airlock-target-namespace").textContent = target === "enterprise" ? "app-production/ · secret/" : "root · secret/";
+  byId("airlock-service-state").textContent = status.airlock?.running ? "ISOLATED · RUNNING" : "ISOLATED · READY";
+
+  const proofStatus = byId("airlock-proof-status");
+  proofStatus.textContent = proof?.verified ? "VERIFIED" : "AWAITING RUN";
+  proofStatus.classList.toggle("verified", Boolean(proof?.verified));
+  byId("airlock-run-id").textContent = proof?.runId || "—";
+  byId("airlock-proof-direction").textContent = proof ? directionLabel(proof.direction) : "—";
+  byId("airlock-proof-history").textContent = proof?.history === "all" ? "All recoverable versions" : proof?.history === "current" ? "Current version" : "—";
+  byId("airlock-proof-completed").textContent = proof?.completedAt ? formatDate(proof.completedAt) : "—";
+  byId("airlock-proof-versions").textContent = proof ? `${proof.versionsWritten} written · ${proof.versionsSkipped} matched` : "—";
+  const proofTarget = proof ? (proof.direction === "to-oss" ? "OSS" : "Enterprise") : null;
+  byId("airlock-proof-artifact").textContent = proof ? `${proofTarget} · proof/${proof.runId}` : "destination proof/<runId>";
+
+  const selectButton = byId("select-airlock-proof");
+  const selected = Boolean(proof?.runId && selectedAirlockProofs[proof.direction] === proof.runId);
+  const needsSelection = Boolean(proof?.verified && !selected);
+  selectButton.disabled = !proof?.verified;
+  selectButton.classList.toggle("attention", needsSelection);
+  selectButton.classList.toggle("selected", selected);
+  document.querySelector(".airlock-proof-panel").classList.toggle("needs-selection", needsSelection);
+  selectButton.setAttribute("aria-pressed", String(selected));
+  selectButton.textContent = selected ? "Selected for KV cutover ✓" : proofTarget ? `Select proof for ${proofTarget} KV cutover` : "Select verified proof for KV cutover";
+  byId("airlock-proof-selection").textContent = selected
+    ? `Exact runId confirmed for ${directionLabel(proof.direction)}. Server freshness checks still apply.`
+    : proof?.verified
+      ? "Verified evidence is available. Explicitly select this exact runId to unlock KV cutover."
+      : "Run AirLock, then explicitly select its exact proof before moving KV authority.";
+
+  const mappingsBody = byId("airlock-mappings");
+  mappingsBody.replaceChildren();
+  if (!proof?.evidence?.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "airlock-empty";
+    cell.textContent = "A successful transfer will show value-free version evidence here.";
+    row.append(cell);
+    mappingsBody.append(row);
+    byId("airlock-mapping-summary").textContent = "No transfer evidence yet";
+    return;
+  }
+  for (const item of proof.evidence) {
+    const row = document.createElement("tr");
+    const pathCell = document.createElement("td");
+    pathCell.className = "mono";
+    pathCell.textContent = item.path;
+    const sourceCell = document.createElement("td");
+    sourceCell.textContent = `${item.sourceVersions} recoverable · current v${item.sourceCurrentVersion}`;
+    const mappingCell = document.createElement("td");
+    mappingCell.textContent = mappingText(item.mappings);
+    const resultCell = document.createElement("td");
+    resultCell.textContent = item.verified ? "Verified" : "Failed";
+    row.append(pathCell, sourceCell, mappingCell, resultCell);
+    mappingsBody.append(row);
+  }
+  byId("airlock-mapping-summary").textContent = `${proof.paths} paths · ${proof.versionsVerified ?? 0} read-back checks · no values exposed`;
 }
 
 async function api(path, options = {}) {
@@ -120,7 +255,7 @@ function renderMigration(status) {
     transit: forwardCompleted.database,
     records: forwardCompleted.transit && ossCount > 0,
     airlock: forwardCompleted.records,
-    kv: forwardCompleted.airlock,
+    kv: forwardCompleted.airlock && selectedAirlockProofs["to-enterprise"] === airlockProof?.runId,
     retire: migration.canRetireOss,
   };
   for (const [step, done] of Object.entries(forwardCompleted)) {
@@ -130,6 +265,18 @@ function renderMigration(status) {
     row.querySelector("em").textContent = done ? "Complete" : forwardEnabled[step] ? "Ready" : "Blocked";
     button.disabled = done || !forwardEnabled[step];
   }
+  const forwardKvRow = document.querySelector('[data-migration-step="kv"]');
+  const forwardNeedsProofSelection = forwardCompleted.airlock && !forwardCompleted.kv
+    && selectedAirlockProofs["to-enterprise"] !== airlockProof?.runId;
+  forwardKvRow.classList.toggle("needs-confirmation", forwardNeedsProofSelection);
+  if (forwardNeedsProofSelection) forwardKvRow.querySelector("em").textContent = "Select proof above";
+  byId("forward-kv-gate").textContent = forwardCompleted.kv
+    ? "Enterprise KV is active and bound to the verified AirLock transfer."
+    : forwardNeedsProofSelection
+      ? `Transfer verified. Select proof ${airlockProof.runId} in the AirLock receipt above to unlock this action.`
+      : forwardEnabled.kv
+        ? `Exact proof ${airlockProof.runId} selected; backend freshness validation will run at cutover.`
+        : "Activate Enterprise KV only after AirLock completes and its exact proof is selected.";
   byId("forward-airlock-proof").textContent = forwardAirlockComplete
     ? `${airlockProof.paths} paths · ${airlockProof.versionsWritten} written · ${airlockProof.versionsSkipped} matched · ${airlockProof.history}`
     : "Move selected values in volatile memory with separate read, write, and verification identities.";
@@ -151,7 +298,7 @@ function renderMigration(status) {
     transit: reverseCompleted.database,
     records: reverseCompleted.transit && enterpriseCount > 0,
     airlock: reverseCompleted.records,
-    kv: reverseCompleted.airlock,
+    kv: reverseCompleted.airlock && selectedAirlockProofs["to-oss"] === airlockProof?.runId,
     disconnect: migration.canDisableEnterpriseClient,
   };
   for (const [step, done] of Object.entries(reverseCompleted)) {
@@ -161,12 +308,25 @@ function renderMigration(status) {
     row.querySelector("em").textContent = done ? "Complete" : reverseEnabled[step] ? "Ready" : "Blocked";
     button.disabled = done || !reverseEnabled[step];
   }
+  const reverseKvRow = document.querySelector('[data-reverse-step="kv"]');
+  const reverseNeedsProofSelection = reverseCompleted.airlock && !reverseCompleted.kv
+    && selectedAirlockProofs["to-oss"] !== airlockProof?.runId;
+  reverseKvRow.classList.toggle("needs-confirmation", reverseNeedsProofSelection);
+  if (reverseNeedsProofSelection) reverseKvRow.querySelector("em").textContent = "Select proof above";
+  byId("reverse-kv-gate").textContent = reverseCompleted.kv
+    ? "OSS KV is active and bound to the verified reverse transfer."
+    : reverseNeedsProofSelection
+      ? `Reverse transfer verified. Select proof ${airlockProof.runId} above to unlock this action.`
+      : reverseEnabled.kv
+        ? `Exact proof ${airlockProof.runId} selected; backend freshness validation will run at cutover.`
+        : "Activate OSS KV only after reverse AirLock completes and its exact proof is selected.";
   byId("reverse-airlock-proof").textContent = reverseAirlockComplete
     ? `${airlockProof.paths} paths · ${airlockProof.versionsWritten} written · ${airlockProof.versionsSkipped} matched · ${airlockProof.history}`
     : "Return static values through the same memory-only, independently verified boundary.";
 
   const authority = migration.enterpriseComplete ? "Enterprise active" : migration.ossComplete ? "OSS active" : "Cutover in progress";
   byId("migration-summary").textContent = `${authority} · ${ossCount} OSS / ${enterpriseCount} ENT`;
+  renderAirlock(status);
 }
 
 function renderItems() {
@@ -333,6 +493,53 @@ document.querySelector('[data-action="validate-enterprise"]').addEventListener("
   finally { event.target.disabled = false; }
 });
 
+document.querySelectorAll("[data-airlock-inventory]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const direction = button.dataset.airlockInventory;
+    button.disabled = true;
+    setMessage(`Inspecting value-free ${directionLabel(direction)} inventory…`);
+    try {
+      const result = await api(`/api/airlock/inventory?direction=${encodeURIComponent(direction)}`);
+      airlockInventoryDirection = result.direction;
+      airlockInventoryPaths = result.paths || [];
+      selectedAirlockPaths = new Set(airlockInventoryPaths.map((item) => item.path));
+      renderAirlockInventory();
+      byId("airlock-inventory-caption").textContent = `${directionLabel(direction)} · ${selectedAirlockPaths.size} of ${airlockInventoryPaths.length} paths selected · values hidden`;
+      if (latestStatus) renderAirlock(latestStatus);
+      addActivity("AirLock inventory inspected", `${directionLabel(direction)} · ${airlockInventoryPaths.length} value-free paths`, "success");
+      setMessage(`AirLock inventory ready; ${airlockInventoryPaths.length} paths selected`);
+    } catch (error) {
+      setMessage(error.message, "bad");
+      addActivity("AirLock inventory failed", `${directionLabel(direction)} · ${error.message}`, "warning");
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
+byId("select-airlock-proof").addEventListener("click", () => {
+  const proof = latestStatus?.airlock?.proof;
+  if (!proof?.verified) return;
+  const alreadySelected = selectedAirlockProofs[proof.direction] === proof.runId;
+  selectAirlockProof(proof.direction, alreadySelected ? null : proof.runId);
+  renderMigration(latestStatus);
+  if (alreadySelected) {
+    setMessage("AirLock proof selection cleared");
+  } else {
+    setMessage(`Exact AirLock proof selected for ${directionLabel(proof.direction)} KV cutover`);
+    addActivity("Immutable AirLock proof selected", `${proof.runId} · server freshness check required`, "success");
+  }
+});
+
+function airlockPushBody(direction, historyId) {
+  const body = { direction, history: byId(historyId).value };
+  if (airlockInventoryDirection === direction) {
+    if (!selectedAirlockPaths.size) throw new Error("Select at least one AirLock inventory path");
+    body.paths = [...selectedAirlockPaths].sort();
+  }
+  return JSON.stringify(body);
+}
+
 const migrationActions = {
   pki: { path: "/api/migration/cutover-pki", working: "Issuing and hot-reloading the Enterprise certificate…", done: "PKI now issued by Enterprise" },
   database: { path: "/api/migration/cutover-database", working: "Validating Enterprise credentials and swapping pools…", done: "Database pool moved; OSS lease revoked" },
@@ -351,9 +558,9 @@ document.querySelectorAll("[data-migration-action]").forEach((button) => {
     setMessage(action.working);
     try {
       const body = step === "airlock"
-        ? JSON.stringify({ direction: "to-enterprise", history: byId("forward-airlock-history").value })
+        ? airlockPushBody("to-enterprise", "forward-airlock-history")
         : step === "kv"
-          ? JSON.stringify({ airlockRunId: latestStatus?.migration?.airlockRunId })
+          ? JSON.stringify({ airlockRunId: selectedAirlockProofs["to-enterprise"] })
         : action.body || "{}";
       const result = await api(action.path, { method: "POST", body });
       const detail = step === "records"
@@ -361,6 +568,10 @@ document.querySelectorAll("[data-migration-action]").forEach((button) => {
         : step === "airlock"
           ? `${result.paths} paths · ${result.versionsWritten} versions written · ${result.versionsSkipped} matched`
         : "Portable state mirrored to both Vaults";
+      if (step === "airlock") {
+        selectAirlockProof("to-enterprise", null);
+        airlockInventoryDirection = "to-enterprise";
+      }
       addActivity(action.done, detail, "success");
       setMessage(action.done);
       await refresh();
@@ -391,9 +602,9 @@ document.querySelectorAll("[data-reverse-action]").forEach((button) => {
     setMessage(action.working);
     try {
       const body = step === "airlock"
-        ? JSON.stringify({ direction: "to-oss", history: byId("reverse-airlock-history").value })
+        ? airlockPushBody("to-oss", "reverse-airlock-history")
         : step === "kv"
-          ? JSON.stringify({ airlockRunId: latestStatus?.migration?.airlockRunId })
+          ? JSON.stringify({ airlockRunId: selectedAirlockProofs["to-oss"] })
         : action.body || "{}";
       const result = await api(action.path, { method: "POST", body });
       const detail = step === "records"
@@ -401,6 +612,10 @@ document.querySelectorAll("[data-reverse-action]").forEach((button) => {
         : step === "airlock"
           ? `${result.paths} paths · ${result.versionsWritten} versions written · ${result.versionsSkipped} matched`
         : "Portable state mirrored to both Vaults";
+      if (step === "airlock") {
+        selectAirlockProof("to-oss", null);
+        airlockInventoryDirection = "to-oss";
+      }
       addActivity(action.done, detail, "success");
       setMessage(action.done);
       await refresh();

@@ -90,29 +90,107 @@
         <div class="target-resources" aria-label="Provisioned Enterprise resources">
           <span><b>KV v2</b> secret/</span><span><b>Transit</b> customer-data</span><span><b>PKI</b> backend-app</span><span><b>Database</b> backend-app</span>
         </div>
-        <ol class="cutover-steps" aria-label="Migration cutover stages">
+        <section class="airlock-chamber" aria-labelledby="airlock-title">
+          <div class="airlock-heading">
+            <div>
+              <p class="eyebrow">Static KV transfer boundary</p>
+              <h3 id="airlock-title">Vault AirLock</h3>
+              <p>Move allowlisted values and recoverable KV-v2 history through an isolated, short-lived worker. The browser receives evidence only—never secret values.</p>
+            </div>
+            <div class="airlock-service-state"><span class="pulse"></span><div><small>Private service</small><strong id="airlock-service-state">ISOLATED · READY</strong></div></div>
+          </div>
+
+          <div class="airlock-architecture" aria-label="AirLock identity and transfer architecture">
+            <article class="airlock-vault source"><span>Source</span><strong id="airlock-source">Vault OSS</strong><small id="airlock-source-namespace">root · secret/</small></article>
+            <div class="airlock-pipeline">
+              <div class="airlock-identity"><span>01</span><div><strong>Reader</strong><small>read + list source</small></div></div>
+              <b>→</b>
+              <div class="airlock-identity worker"><span>02</span><div><strong>Writer</strong><small>ephemeral worker heap</small></div></div>
+              <b>→</b>
+              <div class="airlock-identity"><span>03</span><div><strong>Verifier</strong><small>destination read-back</small></div></div>
+              <b>→</b>
+              <div class="airlock-identity attestor"><span>04</span><div><strong>Attestor</strong><small>create-only proof</small></div></div>
+            </div>
+            <article class="airlock-vault target"><span>Destination</span><strong id="airlock-target">Vault Enterprise</strong><small id="airlock-target-namespace">app-production/ · secret/</small></article>
+          </div>
+
+          <div class="airlock-boundary-note">
+            <span>NO HOST PORT</span><span>SHORT-LIVED APPROLE TOKENS</span><span>READ-ONLY ROOT FS</span><span>NO VALUES IN EVIDENCE</span>
+          </div>
+
+          <div class="airlock-console">
+            <section class="airlock-inventory-panel">
+              <div class="airlock-subheading">
+                <div><span>01 · Scope</span><h4>Value-free source inventory</h4></div>
+                <div class="inventory-actions"><button class="quiet compact" data-airlock-inventory="to-enterprise">Inspect OSS → ENT</button><button class="quiet compact" data-airlock-inventory="to-oss">Inspect ENT → OSS</button></div>
+              </div>
+              <p class="airlock-caption" id="airlock-inventory-caption">Inspect a direction to select paths below <code>secret/changing-locks/static/**</code>.</p>
+              <div class="airlock-table-wrap">
+                <table class="airlock-table">
+                  <thead><tr><th scope="col">Move</th><th scope="col">Path</th><th scope="col">Current</th><th scope="col">Recoverable</th></tr></thead>
+                  <tbody id="airlock-inventory"><tr><td colspan="4" class="airlock-empty">No inventory loaded</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="airlock-proof-panel">
+              <div class="airlock-subheading"><div><span>02 · Evidence</span><h4>Immutable proof receipt</h4></div><span class="proof-status" id="airlock-proof-status">AWAITING RUN</span></div>
+              <dl class="proof-facts">
+                <div><dt>Run ID</dt><dd class="mono" id="airlock-run-id">—</dd></div>
+                <div><dt>Direction</dt><dd id="airlock-proof-direction">—</dd></div>
+                <div><dt>History</dt><dd id="airlock-proof-history">—</dd></div>
+                <div><dt>Completed</dt><dd id="airlock-proof-completed">—</dd></div>
+                <div><dt>Versions</dt><dd id="airlock-proof-versions">—</dd></div>
+                <div><dt>Artifact</dt><dd id="airlock-proof-artifact">destination proof/&lt;runId&gt;</dd></div>
+              </dl>
+              <button class="proof-select quiet" id="select-airlock-proof" disabled aria-pressed="false">Select verified proof for KV cutover</button>
+              <p class="airlock-caption" id="airlock-proof-selection">Run AirLock, then explicitly select its exact proof before moving KV authority.</p>
+            </section>
+          </div>
+
+          <section class="airlock-mapping-panel">
+            <div class="airlock-subheading"><div><span>03 · Verification</span><h4>Version mapping</h4></div><small id="airlock-mapping-summary">No transfer evidence yet</small></div>
+            <div class="airlock-table-wrap">
+              <table class="airlock-table mapping-table">
+                <thead><tr><th scope="col">Path</th><th scope="col">Source state</th><th scope="col">Destination mapping</th><th scope="col">Result</th></tr></thead>
+                <tbody id="airlock-mappings"><tr><td colspan="4" class="airlock-empty">A successful transfer will show value-free version evidence here.</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+        <div class="migration-workflows">
+          <section class="workflow-lane forward-lane" aria-labelledby="forward-workflow-title">
+            <div class="workflow-heading">
+              <div><p class="eyebrow">Forward cutover · OSS → Enterprise</p><h3 id="forward-workflow-title">Land on Enterprise</h3><p>Move every application authority, prove the static state, then close only the OSS client route.</p></div>
+              <span class="workflow-badge">Forward</span>
+            </div>
+            <ol class="cutover-steps" aria-label="Migration cutover stages">
           <li data-migration-step="pki"><span class="step-number">01</span><div><strong>Move PKI lock</strong><small>Issue through Enterprise and hot-reload against the overlapping trust bundle.</small></div><em>Pending</em><button data-migration-action="pki">Cut over PKI</button></li>
           <li data-migration-step="database"><span class="step-number">02</span><div><strong>Move database lock</strong><small>Validate an Enterprise credential pool, swap atomically, drain and revoke OSS.</small></div><em>Blocked</em><button data-migration-action="database" disabled>Cut over database</button></li>
           <li data-migration-step="transit"><span class="step-number">03</span><div><strong>Switch Transit writes</strong><small>New writes use Enterprise immediately; existing OSS envelopes remain readable.</small></div><em>Blocked</em><button data-migration-action="transit" disabled>Switch new writes</button></li>
           <li data-migration-step="records"><span class="step-number">04</span><div><strong>Migrate protected records</strong><small><b id="enterprise-record-count">0</b> Enterprise · <b id="legacy-record-count">0</b> OSS ciphertexts remaining.</small></div><em>Blocked</em><button data-migration-action="records" disabled>Migrate next batch</button></li>
           <li data-migration-step="airlock"><span class="step-number">05</span><div><strong>AirLock static KV state</strong><small id="forward-airlock-proof">Move selected values in volatile memory with separate read, write, and verification identities.</small></div><em>Blocked</em><span class="airlock-controls"><select id="forward-airlock-history" aria-label="Forward KV history policy"><option value="all">All versions</option><option value="current">Current only</option></select><button data-migration-action="airlock" disabled>Push through AirLock</button></span></li>
-          <li data-migration-step="kv"><span class="step-number">06</span><div><strong>Move KV authority</strong><small>Activate Enterprise KV only after AirLock produces a verified transfer proof.</small></div><em>Blocked</em><button data-migration-action="kv" disabled>Activate Enterprise KV</button></li>
+          <li data-migration-step="kv"><span class="step-number">06</span><div><strong>Move KV authority</strong><small id="forward-kv-gate">Activate Enterprise KV only after explicitly selecting the exact verified AirLock proof above.</small></div><em>Blocked</em><button data-migration-action="kv" disabled>Activate Enterprise KV</button></li>
           <li data-migration-step="retire"><span class="step-number">07</span><div><strong>Retire OSS application access</strong><small>Close the runtime OSS route after every lock, record, and static secret is proven on Enterprise.</small></div><em>Blocked</em><button class="danger" data-migration-action="retire" disabled>Retire OSS client</button></li>
-        </ol>
-        <div class="reverse-heading">
-          <div><p class="eyebrow">Portability proof · Enterprise → OSS</p><h3>Move back without lock-in</h3><p>Replace every Enterprise-backed application authority with fresh OSS trust. Vault Enterprise itself always remains available and unchanged.</p></div>
-          <span class="portable-badge">Bidirectional</span>
-        </div>
-        <ol class="cutover-steps reverse-steps" aria-label="Reverse migration stages">
+            </ol>
+          </section>
+          <section class="workflow-lane reverse-lane" aria-labelledby="reverse-workflow-title">
+            <div class="reverse-heading">
+              <div><p class="eyebrow">Portability proof · Enterprise → OSS</p><h3 id="reverse-workflow-title">Move back without lock-in</h3><p>Replace application authority with fresh OSS trust. Vault Enterprise always remains available and unchanged.</p></div>
+              <span class="portable-badge">Bidirectional</span>
+            </div>
+            <ol class="cutover-steps reverse-steps" aria-label="Reverse migration stages">
           <li data-reverse-step="prepare"><span class="step-number">00</span><div><strong>Reactivate OSS target</strong><small>Authenticate the retained OSS AppRole and mirror portable migration state to both Vaults.</small></div><em>Blocked</em><button data-reverse-action="prepare" disabled>Prepare OSS</button></li>
           <li data-reverse-step="pki"><span class="step-number">01</span><div><strong>Move PKI back</strong><small>Issue through OSS and hot-reload against the same overlapping trust bundle.</small></div><em>Blocked</em><button data-reverse-action="pki" disabled>Restore OSS PKI</button></li>
           <li data-reverse-step="database"><span class="step-number">02</span><div><strong>Move database back</strong><small>Validate a fresh OSS pool, swap atomically, drain and revoke Enterprise.</small></div><em>Blocked</em><button data-reverse-action="database" disabled>Restore OSS database</button></li>
           <li data-reverse-step="transit"><span class="step-number">03</span><div><strong>Switch writes back to OSS</strong><small>New records use the OSS key while Enterprise envelopes remain dual-readable.</small></div><em>Blocked</em><button data-reverse-action="transit" disabled>Switch OSS writes</button></li>
           <li data-reverse-step="records"><span class="step-number">04</span><div><strong>Reverse protected records</strong><small><b id="reverse-oss-count">0</b> OSS · <b id="reverse-enterprise-count">0</b> Enterprise ciphertexts remaining.</small></div><em>Blocked</em><button data-reverse-action="records" disabled>Reverse next batch</button></li>
           <li data-reverse-step="airlock"><span class="step-number">05</span><div><strong>AirLock static KV state back</strong><small id="reverse-airlock-proof">Return static values through the same memory-only, independently verified boundary.</small></div><em>Blocked</em><span class="airlock-controls"><select id="reverse-airlock-history" aria-label="Reverse KV history policy"><option value="all">All versions</option><option value="current">Current only</option></select><button data-reverse-action="airlock" disabled>Push through AirLock</button></span></li>
-          <li data-reverse-step="kv"><span class="step-number">06</span><div><strong>Restore OSS KV authority</strong><small>Activate OSS KV only after the reverse AirLock proof is complete.</small></div><em>Blocked</em><button data-reverse-action="kv" disabled>Activate OSS KV</button></li>
+          <li data-reverse-step="kv"><span class="step-number">06</span><div><strong>Restore OSS KV authority</strong><small id="reverse-kv-gate">Activate OSS KV only after explicitly selecting the exact reverse AirLock proof above.</small></div><em>Blocked</em><button data-reverse-action="kv" disabled>Activate OSS KV</button></li>
           <li data-reverse-step="disconnect"><span class="step-number">07</span><div><strong>Deactivate Enterprise application client</strong><small>Close only this application's client connection. Vault Enterprise, its namespace, and services remain healthy and available.</small></div><em>Blocked</em><button class="danger" data-reverse-action="disconnect" disabled>Deactivate app client</button></li>
-        </ol>
+            </ol>
+          </section>
+        </div>
       </section>
 
       <section class="locks" id="locks" aria-label="Trust locks">

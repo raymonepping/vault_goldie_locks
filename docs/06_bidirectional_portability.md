@@ -11,7 +11,8 @@ Vault Enterprise. It replaces each Enterprise-backed application authority with 
 4. Switch new Transit writes to OSS while retaining Enterprise reads.
 5. Decrypt Enterprise envelopes and re-encrypt them through OSS in bounded, memory-only batches.
 6. Run AirLock from Enterprise to OSS in `current` or `all` history mode.
-7. Supply that exact destination proof `runId` and restore OSS KV authority.
+7. Review the reverse receipt and version mappings, explicitly select that exact destination proof
+   `runId`, and restore OSS KV authority.
 8. Deactivate only the Goldie Locks Enterprise application client.
 
 Run the idempotent scripted return workflow with:

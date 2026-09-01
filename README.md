@@ -19,7 +19,7 @@ retiring or harming Vault Enterprise.
 - Vault AirLock for current or complete recoverable KV-v2 history, explicit version mapping, and
   immutable destination proofs.
 - A wide operator frontend with dedicated Overview, Three Locks, Protected Records, Activity, and
-  Migration workspaces.
+  Migration workspaces, including a live AirLock architecture and evidence chamber.
 
 ## Architecture
 
@@ -88,8 +88,10 @@ In `/#migration`:
 2. Move PKI, then the database pool.
 3. Switch Transit writes and migrate all OSS record envelopes.
 4. Run AirLock in `current` or `all` history mode.
-5. Activate Enterprise KV using the exact immutable proof `runId` returned by that run.
-6. Deactivate the OSS application client.
+5. Review its value-free inventory, version mappings, and immutable receipt; explicitly select the
+   exact proof `runId` returned by that run.
+6. Activate Enterprise KV with that proof.
+7. Deactivate the OSS application client.
 
 Every action has server-enforced prerequisites. Static KV values are populated into Enterprise;
 `all` mode replays all recoverable source versions and records authoritative version mappings.

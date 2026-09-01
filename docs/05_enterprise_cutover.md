@@ -11,7 +11,8 @@ only when their prerequisites pass.
 4. Switch new Transit writes to Enterprise while preserving dual reads.
 5. Re-encrypt protected records in bounded batches until no OSS envelopes remain.
 6. Run AirLock in `current` or `all` history mode for the allowlisted static KV subtree.
-7. Supply the exact immutable AirLock `runId` and move KV authority.
+7. Inspect the value-free receipt and version mappings, explicitly select the exact immutable
+   AirLock `runId`, and move KV authority.
 8. Deactivate the OSS application client only after all proofs are green.
 
 AirLock copies recoverable KV-v2 values and preserves authoritative source-to-destination version
@@ -25,6 +26,8 @@ cannot be reconstructed. See [07_vault_airlock.md](./07_vault_airlock.md).
 - The legacy ciphertext count is zero before KV activation.
 - The supplied `runId` resolves to a fresh, successful, direction-matching proof in the destination
   Vault; a client-supplied summary or invented identifier is insufficient.
+- The frontend does not auto-select the latest proof. Its transfer chamber requires an explicit
+  operator selection before enabling the KV action; the backend independently revalidates it.
 - Portable schema-v4 state is mirrored to both Vaults after every transition.
 
 The final action retires only the application's OSS route. Vault OSS itself remains available for

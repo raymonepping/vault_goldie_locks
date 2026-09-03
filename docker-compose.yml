@@ -1,7 +1,14 @@
+x-logging: &default-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   vault-oss:
     image: hashicorp/vault:2.0.4
     container_name: vault-oss
+    logging: *default-logging
     restart: unless-stopped
     cap_add:
       - IPC_LOCK
@@ -14,15 +21,91 @@ services:
       - vault-oss-data:/vault/file
       - vault-oss-audit:/vault/logs
     command: ["server"]
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
     depends_on:
       postgres:
         condition: service_healthy
     networks:
       - vault-oss-net
 
+  vault-oss-unseal:
+    image: hashicorp/vault:2.0.4
+    container_name: vault-oss-unseal
+    logging: *default-logging
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/auto-unseal.sh"]
+    environment:
+      VAULT_ADDR: "http://vault-oss:8200"
+      VAULT_UNSEAL_KEY_FILE: "/run/secrets/vault_oss_unseal_key"
+    secrets:
+      - vault_oss_unseal_key
+    volumes:
+      - ./config/vault-oss/auto-unseal.sh:/usr/local/bin/auto-unseal.sh:ro
+    depends_on:
+      vault-oss:
+        condition: service_started
+    networks:
+      - vault-oss-net
+
+  vault-approle-rotator:
+    image: hashicorp/vault:2.0.4
+    container_name: vault-approle-rotator
+    logging: *default-logging
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/rotate-approle-credentials.sh"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    environment:
+      VAULT_OSS_ADDR: "http://vault-oss:8200"
+      VAULT_ENT_ADDR: "http://vault-haproxy:8210"
+      VAULT_ENT_NAMESPACE: "app-production"
+      ROTATION_INTERVAL_SECONDS: "43200"
+      ROTATION_TIMESTAMP_FILE: "/credentials/approle-rotation.timestamp"
+    volumes:
+      - ./config/vault-oss/rotate-approle-credentials.sh:/usr/local/bin/rotate-approle-credentials.sh:ro
+      - ./.secrets/vault-oss-rotator.json:/credentials/vault-oss-rotator.json
+      - ./.secrets/vault-ent-rotator.json:/credentials/vault-ent-rotator.json
+      - ./.secrets/vault-oss-approle.json:/credentials/vault-oss-approle.json
+      - ./.secrets/vault-oss-controller.json:/credentials/vault-oss-controller.json
+      - ./.secrets/vault-oss-airlock-reader.json:/credentials/vault-oss-airlock-reader.json
+      - ./.secrets/vault-oss-airlock-writer.json:/credentials/vault-oss-airlock-writer.json
+      - ./.secrets/vault-oss-airlock-verifier.json:/credentials/vault-oss-airlock-verifier.json
+      - ./.secrets/vault-oss-airlock-attestor.json:/credentials/vault-oss-airlock-attestor.json
+      - ./.secrets/vault-ent-approle.json:/credentials/vault-ent-approle.json
+      - ./.secrets/vault-ent-controller.json:/credentials/vault-ent-controller.json
+      - ./.secrets/vault-ent-airlock-reader.json:/credentials/vault-ent-airlock-reader.json
+      - ./.secrets/vault-ent-airlock-writer.json:/credentials/vault-ent-airlock-writer.json
+      - ./.secrets/vault-ent-airlock-verifier.json:/credentials/vault-ent-airlock-verifier.json
+      - ./.secrets/vault-ent-airlock-attestor.json:/credentials/vault-ent-airlock-attestor.json
+      - ./.secrets/approle-rotation.timestamp:/credentials/approle-rotation.timestamp
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1m,mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /tmp/rotation-last-success"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      vault-oss:
+        condition: service_healthy
+    networks:
+      - vault-oss-net
+      - vault-reference-net
+
   postgres:
     image: postgres:17-alpine
     container_name: vault-goldie-locks-postgres
+    logging: *default-logging
     restart: unless-stopped
     environment:
       POSTGRES_DB: changing_locks
@@ -48,6 +131,7 @@ services:
     build:
       context: ./app/backend
     container_name: vault-goldie-locks-airlock
+    logging: *default-logging
     restart: unless-stopped
     init: true
     read_only: true
@@ -89,7 +173,7 @@ services:
       - ./.secrets/vault-ent-airlock-attestor.json:/run/vault-bootstrap/vault-ent-airlock-attestor.json:ro
     depends_on:
       vault-oss:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3555/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
@@ -104,6 +188,7 @@ services:
     build:
       context: ./app/backend
     container_name: vault-goldie-locks-backend
+    logging: *default-logging
     restart: unless-stopped
     environment:
       VAULT_ADDR: "http://vault-oss:8200"
@@ -127,7 +212,7 @@ services:
       - ./.secrets/airlock-control-token:/run/airlock-control/token:ro
     depends_on:
       vault-oss:
-        condition: service_started
+        condition: service_healthy
       postgres:
         condition: service_healthy
       airlock:
@@ -146,6 +231,7 @@ services:
     build:
       context: ./app/frontend
     container_name: vault-goldie-locks-frontend
+    logging: *default-logging
     restart: unless-stopped
     ports:
       - "127.0.0.1:8240:8080"
@@ -181,3 +267,5 @@ volumes:
 secrets:
   postgres_admin_password:
     file: ./.secrets/postgres-admin-password
+  vault_oss_unseal_key:
+    file: ./.secrets/vault-oss-unseal-key

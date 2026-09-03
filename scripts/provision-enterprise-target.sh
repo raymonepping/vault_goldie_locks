@@ -7,6 +7,7 @@ REFERENCE_ROOT="${VAULT_REFERENCE_ROOT:-${PROJECT_ROOT}/../vault_reference}"
 REFERENCE_INIT_FILE="${VAULT_REFERENCE_INIT_FILE:-${REFERENCE_ROOT}/vault-1/init.txt}"
 SECRETS_DIR="${PROJECT_ROOT}/.secrets"
 APPROLE_FILE="${SECRETS_DIR}/vault-ent-approle.json"
+ROTATOR_FILE="${SECRETS_DIR}/vault-ent-rotator.json"
 CONTROLLER_FILE="${SECRETS_DIR}/vault-ent-controller.json"
 AIRLOCK_READER_FILE="${SECRETS_DIR}/vault-ent-airlock-reader.json"
 AIRLOCK_WRITER_FILE="${SECRETS_DIR}/vault-ent-airlock-writer.json"
@@ -201,6 +202,51 @@ path "secret/data/changing-locks/airlock-proof/*" {
 }
 POLICY
 
+vns policy write changing-locks-credential-rotator - <<'POLICY'
+path "auth/approle/role/backend-app/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/backend-app/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/migration-controller/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/migration-controller/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-reader/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-reader/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-writer/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-writer/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-verifier/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-verifier/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-attestor/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-attestor/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/credential-rotator/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/credential-rotator/secret-id" {
+  capabilities = ["update"]
+}
+POLICY
+
 if ! vns kv get secret/changing-locks/migration >/dev/null 2>&1; then
   vns kv put secret/changing-locks/migration \
     version=4 \
@@ -218,12 +264,21 @@ vns write auth/approle/role/backend-app \
   token_policies=changing-locks-app \
   token_ttl=1h \
   token_max_ttl=4h \
-  secret_id_ttl=24h >/dev/null
+  secret_id_ttl=24h \
+  secret_id_num_uses=0 >/dev/null
+
+vns write auth/approle/role/credential-rotator \
+  token_policies=changing-locks-credential-rotator \
+  token_ttl=15m \
+  token_max_ttl=15m \
+  secret_id_ttl=24h \
+  secret_id_num_uses=0 >/dev/null
 
 write_scoped_credential() {
   local role="$1" policy="$2" output="$3" ttl="${4:-10m}"
   vns write "auth/approle/role/${role}" \
-    token_policies="${policy}" token_ttl="${ttl}" token_max_ttl="${ttl}" secret_id_ttl=24h >/dev/null
+    token_policies="${policy}" token_ttl="${ttl}" token_max_ttl="${ttl}" \
+    secret_id_ttl=24h secret_id_num_uses=0 >/dev/null
   local role_id secret_id
   role_id="$(vns read -field=role_id "auth/approle/role/${role}/role-id")"
   secret_id="$(vns write -field=secret_id -f "auth/approle/role/${role}/secret-id")"
@@ -239,28 +294,22 @@ write_scoped_credential airlock-writer changing-locks-airlock-writer "${AIRLOCK_
 write_scoped_credential airlock-verifier changing-locks-airlock-verifier "${AIRLOCK_VERIFIER_FILE}"
 write_scoped_credential airlock-attestor changing-locks-airlock-attestor "${AIRLOCK_ATTESTOR_FILE}"
 
-ROLE_ID="$(vns read -field=role_id auth/approle/role/backend-app/role-id)"
-SECRET_ID=""
-if [ -s "${APPROLE_FILE}" ] && \
-   [ "$(jq -r '.role_id // empty' "${APPROLE_FILE}")" = "${ROLE_ID}" ]; then
-  CANDIDATE_SECRET_ID="$(jq -r '.secret_id // empty' "${APPROLE_FILE}")"
-  if [ -n "${CANDIDATE_SECRET_ID}" ] && \
-     vns write -field=token auth/approle/login \
-       role_id="${ROLE_ID}" secret_id="${CANDIDATE_SECRET_ID}" >/dev/null 2>&1; then
-    SECRET_ID="${CANDIDATE_SECRET_ID}"
-  fi
-fi
+ROTATOR_ROLE_ID="$(vns read -field=role_id auth/approle/role/credential-rotator/role-id)"
+ROTATOR_SECRET_ID="$(vns write -field=secret_id -f auth/approle/role/credential-rotator/secret-id)"
+umask 077
+jq -n --arg role_id "${ROTATOR_ROLE_ID}" --arg secret_id "${ROTATOR_SECRET_ID}" \
+  '{role_id: $role_id, secret_id: $secret_id}' > "${ROTATOR_FILE}"
+chmod 600 "${ROTATOR_FILE}"
 
-if [ -z "${SECRET_ID}" ]; then
-  SECRET_ID="$(vns write -field=secret_id -f auth/approle/role/backend-app/secret-id)"
-  umask 077
-  jq -n --arg role_id "${ROLE_ID}" --arg secret_id "${SECRET_ID}" \
-    '{role_id: $role_id, secret_id: $secret_id}' > "${APPROLE_FILE}"
-  chmod 600 "${APPROLE_FILE}"
-fi
+ROLE_ID="$(vns read -field=role_id auth/approle/role/backend-app/role-id)"
+SECRET_ID="$(vns write -field=secret_id -f auth/approle/role/backend-app/secret-id)"
+umask 077
+jq -n --arg role_id "${ROLE_ID}" --arg secret_id "${SECRET_ID}" \
+  '{role_id: $role_id, secret_id: $secret_id}' > "${APPROLE_FILE}"
+chmod 600 "${APPROLE_FILE}"
 
 echo "Verifying namespace-scoped AppRole and engines..."
-APP_TOKEN="$(vns write -field=token auth/approle/login role_id="${ROLE_ID}" secret_id="${SECRET_ID}")"
+APP_TOKEN="$(VAULT_TOKEN= vns write -field=token auth/approle/login role_id="${ROLE_ID}" secret_id="${SECRET_ID}")"
 app_vns() { VAULT_NAMESPACE="${ENTERPRISE_NAMESPACE}" VAULT_TOKEN="${APP_TOKEN}" vault "$@"; }
 
 app_vns kv get -field=environment secret/changing-locks/config | grep -qx enterprise-target

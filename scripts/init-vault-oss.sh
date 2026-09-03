@@ -6,6 +6,8 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMPOSE_FILE="${PROJECT_ROOT}/docker-compose.yml"
 SECRETS_DIR="${PROJECT_ROOT}/.secrets"
 OSS_INIT_FILE="${SECRETS_DIR}/vault-oss-init.json"
+OSS_UNSEAL_KEY_FILE="${SECRETS_DIR}/vault-oss-unseal-key"
+ROTATOR_FILE="${SECRETS_DIR}/vault-oss-rotator.json"
 APPROLE_FILE="${SECRETS_DIR}/vault-oss-approle.json"
 CONTROLLER_FILE="${SECRETS_DIR}/vault-oss-controller.json"
 AIRLOCK_READER_FILE="${SECRETS_DIR}/vault-oss-airlock-reader.json"
@@ -59,6 +61,9 @@ fi
 
 UNSEAL_KEY="$(jq -er '.unseal_keys_b64[0]' "${OSS_INIT_FILE}")"
 ROOT_TOKEN="$(jq -er '.root_token' "${OSS_INIT_FILE}")"
+umask 077
+printf '%s\n' "${UNSEAL_KEY}" > "${OSS_UNSEAL_KEY_FILE}"
+chmod 600 "${OSS_UNSEAL_KEY_FILE}"
 STATUS_JSON="$(docker compose -f "${COMPOSE_FILE}" exec -T vault-oss vault status -format=json 2>/dev/null || true)"
 
 if [ "$(jq -r '.sealed' <<<"${STATUS_JSON}")" = "true" ]; then
@@ -230,16 +235,70 @@ path "secret/data/changing-locks/airlock-proof/*" {
 }
 POLICY
 
+vault_cmd policy write changing-locks-credential-rotator - <<'POLICY'
+path "auth/approle/role/backend-app/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/backend-app/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/migration-controller/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/migration-controller/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-reader/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-reader/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-writer/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-writer/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-verifier/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-verifier/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/airlock-attestor/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/airlock-attestor/secret-id" {
+  capabilities = ["update"]
+}
+path "auth/approle/role/credential-rotator/role-id" {
+  capabilities = ["read"]
+}
+path "auth/approle/role/credential-rotator/secret-id" {
+  capabilities = ["update"]
+}
+POLICY
+
 vault_cmd write auth/approle/role/backend-app \
   token_policies=changing-locks-app \
   token_ttl=1h \
   token_max_ttl=4h \
-  secret_id_ttl=24h >/dev/null
+  secret_id_ttl=24h \
+  secret_id_num_uses=0 >/dev/null
+
+vault_cmd write auth/approle/role/credential-rotator \
+  token_policies=changing-locks-credential-rotator \
+  token_ttl=15m \
+  token_max_ttl=15m \
+  secret_id_ttl=24h \
+  secret_id_num_uses=0 >/dev/null
 
 write_scoped_credential() {
   local role="$1" policy="$2" output="$3" ttl="${4:-10m}"
   vault_cmd write "auth/approle/role/${role}" \
-    token_policies="${policy}" token_ttl="${ttl}" token_max_ttl="${ttl}" secret_id_ttl=24h >/dev/null
+    token_policies="${policy}" token_ttl="${ttl}" token_max_ttl="${ttl}" \
+    secret_id_ttl=24h secret_id_num_uses=0 >/dev/null
   local role_id secret_id
   role_id="$(vault_cmd read -field=role_id "auth/approle/role/${role}/role-id")"
   secret_id="$(vault_cmd write -field=secret_id -f "auth/approle/role/${role}/secret-id")"
@@ -254,6 +313,13 @@ write_scoped_credential airlock-reader changing-locks-airlock-reader "${AIRLOCK_
 write_scoped_credential airlock-writer changing-locks-airlock-writer "${AIRLOCK_WRITER_FILE}"
 write_scoped_credential airlock-verifier changing-locks-airlock-verifier "${AIRLOCK_VERIFIER_FILE}"
 write_scoped_credential airlock-attestor changing-locks-airlock-attestor "${AIRLOCK_ATTESTOR_FILE}"
+
+ROTATOR_ROLE_ID="$(vault_cmd read -field=role_id auth/approle/role/credential-rotator/role-id)"
+ROTATOR_SECRET_ID="$(vault_cmd write -field=secret_id -f auth/approle/role/credential-rotator/secret-id)"
+umask 077
+jq -n --arg role_id "${ROTATOR_ROLE_ID}" --arg secret_id "${ROTATOR_SECRET_ID}" \
+  '{role_id: $role_id, secret_id: $secret_id}' > "${ROTATOR_FILE}"
+chmod 600 "${ROTATOR_FILE}"
 
 ROLE_ID="$(vault_cmd read -field=role_id auth/approle/role/backend-app/role-id)"
 SECRET_ID="$(vault_cmd write -field=secret_id -f auth/approle/role/backend-app/secret-id)"

@@ -67,14 +67,8 @@ Enterprise is reached through the shared external Docker network `vault-referenc
 ## Quick start
 
 ```bash
-# 1. Start Vault OSS, initialize/unseal, provision all OSS primitives
+# Start/unseal Vault OSS, provision both Vault targets, and start the application
 ./scripts/start-vault-oss.sh
-
-# 2. Provision the Enterprise namespace landing zone (idempotent)
-./scripts/provision-enterprise-target.sh
-
-# 3. Build and start the application tier
-docker compose up -d --build airlock backend frontend
 ```
 
 Open:
@@ -87,8 +81,20 @@ Open:
 | <https://localhost:8443/> | Vault Reference home |
 
 `start-vault-oss.sh` generates local bootstrap material under `.secrets/` (gitignored),
-initializes or unseals Vault OSS, and provisions all engines, policies, and AppRoles. Enterprise
-provisioning is idempotent and scopes every resource to `app-production/`.
+initializes or unseals Vault OSS, provisions both Vault targets, rotates their AppRole credentials,
+and starts the application. Enterprise provisioning is idempotent and scopes every resource to
+`app-production/`.
+
+AppRole Secret IDs are reusable for 24 hours while their issued tokens remain short-lived. The
+`vault-approle-rotator` service rotates and verifies all OSS and Enterprise application credentials
+every 12 hours. It authenticates with dedicated 24-hour bootstrap Secret IDs whose policies can
+only read AppRole role IDs and issue new Secret IDs. Each cycle also rotates those two bootstrap
+credentials, and neither Vault root token is mounted in the container. To perform an immediate
+operator-side recovery rotation:
+
+```bash
+./scripts/rotate-approle-credentials.sh
+```
 
 ---
 

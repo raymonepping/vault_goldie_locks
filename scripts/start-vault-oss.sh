@@ -24,6 +24,8 @@ chmod 600 "${AIRLOCK_CONTROL_TOKEN_FILE}"
 
 docker compose -f "${PROJECT_ROOT}/docker-compose.yml" up -d postgres vault-oss
 "${SCRIPT_DIR}/init-vault-oss.sh"
-docker compose -f "${PROJECT_ROOT}/docker-compose.yml" up -d --build airlock backend frontend
+"${SCRIPT_DIR}/provision-enterprise-target.sh"
+docker compose -f "${PROJECT_ROOT}/docker-compose.yml" up -d --build \
+  vault-oss-unseal vault-approle-rotator airlock backend frontend
 
 echo "Application UI: http://127.0.0.1:8240"

@@ -1,0 +1,12 @@
+# app/frontend/Containerfile — static operator UI behind unprivileged nginx.
+# Built by `make app-build`.
+ARG NGINX_IMAGE=docker.io/library/nginx:1.30.0-alpine
+FROM ${NGINX_IMAGE}
+# Runs as uid 101 on a read-only root: everything nginx writes goes to /tmp.
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY nginx/nginx.conf /etc/nginx/nginx.conf
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY index.html styles.css app.js shell.js /usr/share/nginx/html/
+COPY fonts /usr/share/nginx/html/fonts
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD wget -qO /dev/null http://127.0.0.1:8080/healthz || exit 1

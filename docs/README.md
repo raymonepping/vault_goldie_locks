@@ -17,6 +17,11 @@ disagree with this directory, the implementation-backed specification and curren
 9. [09_operator_runbook.md](./09_operator_runbook.md) — startup, migration, verification, and recovery.
 10. [10_api_reference.md](./10_api_reference.md) — backend API and migration gates.
 11. [release-checklist.md](./release-checklist.md) — pre-handoff and release checks.
+12. [STATE.md](./STATE.md) — the Podman + Make + Terraform migration (2026-10-05): what each
+    `prompts/podman/` step did, and what it found.
+
+The UI's design system is [../DESIGN.md](../DESIGN.md); stacks and persistence are in
+[../compose/README.md](../compose/README.md).
 
 ## Truth and status conventions
 

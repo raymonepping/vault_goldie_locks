@@ -1,0 +1,263 @@
+# compose/app/compose.yaml — Goldie Locks itself.
+#
+#   oss-rotator   keeps the six AppRole secret-ids on vault-oss valid
+#   ent-rotator   the same six on vault-ent, namespace app-production
+#   airlock       private AirLock service; sees only the eight airlock-* roles
+#   backend       HTTPS API + migration controller; sees only backend-app and
+#                 migration-controller of both clusters
+#   frontend      nginx: the operator UI, /api proxied to the backend (:8240)
+#
+# One volume per role (approle-<cluster>-<role>), mounted read-write into its
+# rotator and read-only into the one service that uses it. The rotators decide
+# on Vault's own answer (rotate below 1/3 of the life Vault reports, destroy
+# the replaced secret-id); the backend and AirLock read role-id + secret-id
+# from disk at every login, so a rotation never needs a restart.
+#
+# The only credentials handed over are the rotators' own, in
+# .secrets/vault/rotator-{oss,ent}/ (make rotator-bootstrap). Images are built
+# by `make app-build`. Needs both Vaults configured by Terraform.
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  networks: [default]
+  restart: unless-stopped
+
+x-rotator: &rotator
+  <<: *hardened
+  image: ${VAULT_IMAGE}
+  # uid 1000: the Node services (user node) must read what it writes (0600).
+  user: "1000:1000"
+  tmpfs: [/tmp, /home/vault]
+  entrypoint: ["/bin/sh", "/vault/rotator/rotator.sh"]
+  pids_limit: 64
+  depends_on:
+    volume-init:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD-SHELL", "/bin/sh /vault/rotator/healthcheck.sh"]
+    interval: 10s
+    timeout: 3s
+    start_period: 15s
+    retries: 5
+
+x-rotator-env: &rotator-env
+  VAULT_CACERT: /vault/tls/ca-chain.pem
+  TARGET_ROLES: backend-app migration-controller airlock-reader airlock-writer airlock-verifier airlock-attestor
+  ROTATOR_CREDS_DIR: /run/rotator
+  # A pass is one login and six lookups: cheap. 60s bounds how long a
+  # destroyed secret-id can leave the backend or AirLock unable to log in.
+  CHECK_INTERVAL_SECONDS: "60"
+  ROTATE_BELOW_FRACTION: "3"
+  WARN_IF_SHORTER_THAN: "86400"   # the 24h every application role declares
+
+services:
+  # One-shot: Podman creates named volumes owned by root.
+  volume-init:
+    image: ${ALPINE_IMAGE}
+    container_name: gold-app-volume-init
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c", "for d in /v/*; do chown 1000:1000 $$d && chmod 700 $$d; done; echo '[volume-init] done'"]
+    volumes:
+      - approle-oss-backend-app:/v/oss-backend-app
+      - approle-oss-migration-controller:/v/oss-migration-controller
+      - approle-oss-airlock-reader:/v/oss-airlock-reader
+      - approle-oss-airlock-writer:/v/oss-airlock-writer
+      - approle-oss-airlock-verifier:/v/oss-airlock-verifier
+      - approle-oss-airlock-attestor:/v/oss-airlock-attestor
+      - approle-ent-backend-app:/v/ent-backend-app
+      - approle-ent-migration-controller:/v/ent-migration-controller
+      - approle-ent-airlock-reader:/v/ent-airlock-reader
+      - approle-ent-airlock-writer:/v/ent-airlock-writer
+      - approle-ent-airlock-verifier:/v/ent-airlock-verifier
+      - approle-ent-airlock-attestor:/v/ent-airlock-attestor
+    restart: "no"
+
+  oss-rotator:
+    <<: *rotator
+    container_name: gold-oss-rotator
+    hostname: oss-rotator
+    environment:
+      <<: *rotator-env
+      VAULT_ADDR: https://vault-oss:8200
+    volumes:
+      - ../../vault-tls/ca-chain.pem:/vault/tls/ca-chain.pem:ro      # host
+      - ../common/rotator:/vault/rotator:ro                          # host
+      - ../../.secrets/vault/rotator-oss:/run/rotator:ro             # host: this rotator's own AppRole
+      - approle-oss-backend-app:/run/approle/backend-app
+      - approle-oss-migration-controller:/run/approle/migration-controller
+      - approle-oss-airlock-reader:/run/approle/airlock-reader
+      - approle-oss-airlock-writer:/run/approle/airlock-writer
+      - approle-oss-airlock-verifier:/run/approle/airlock-verifier
+      - approle-oss-airlock-attestor:/run/approle/airlock-attestor
+
+  ent-rotator:
+    <<: *rotator
+    container_name: gold-ent-rotator
+    hostname: ent-rotator
+    environment:
+      <<: *rotator-env
+      VAULT_ADDR: https://vault-ent:8200
+      VAULT_NAMESPACE: ${GOLD_ENT_NAMESPACE}
+    volumes:
+      - ../../vault-tls/ca-chain.pem:/vault/tls/ca-chain.pem:ro      # host
+      - ../common/rotator:/vault/rotator:ro                          # host
+      - ../../.secrets/vault/rotator-ent:/run/rotator:ro             # host: this rotator's own AppRole
+      - approle-ent-backend-app:/run/approle/backend-app
+      - approle-ent-migration-controller:/run/approle/migration-controller
+      - approle-ent-airlock-reader:/run/approle/airlock-reader
+      - approle-ent-airlock-writer:/run/approle/airlock-writer
+      - approle-ent-airlock-verifier:/run/approle/airlock-verifier
+      - approle-ent-airlock-attestor:/run/approle/airlock-attestor
+
+  airlock:
+    <<: *hardened
+    image: "${GOLDIE_IMAGE_PREFIX}-airlock:${GOLDIE_IMAGE_TAG}"
+    container_name: gold-airlock
+    hostname: airlock
+    user: "1000:1000"
+    init: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    pids_limit: 64
+    ulimits:
+      core: { soft: 0, hard: 0 }
+    command: ["node", "src/airlock-service.js"]
+    environment:
+      AIRLOCK_PORT: "3555"
+      AIRLOCK_CONTROL_TOKEN_FILE: /run/airlock-control/token
+      NODE_EXTRA_CA_CERTS: /etc/gold/ca-chain.pem
+      VAULT_ADDR: https://vault-oss:8200
+      VAULT_ENT_ADDR: https://vault-ent:8200
+      VAULT_ENT_NAMESPACE: ${GOLD_ENT_NAMESPACE}
+      VAULT_OSS_AIRLOCK_READER_FILE: /run/approle/oss/airlock-reader
+      VAULT_OSS_AIRLOCK_WRITER_FILE: /run/approle/oss/airlock-writer
+      VAULT_OSS_AIRLOCK_VERIFIER_FILE: /run/approle/oss/airlock-verifier
+      VAULT_OSS_AIRLOCK_ATTESTOR_FILE: /run/approle/oss/airlock-attestor
+      VAULT_ENT_AIRLOCK_READER_FILE: /run/approle/ent/airlock-reader
+      VAULT_ENT_AIRLOCK_WRITER_FILE: /run/approle/ent/airlock-writer
+      VAULT_ENT_AIRLOCK_VERIFIER_FILE: /run/approle/ent/airlock-verifier
+      VAULT_ENT_AIRLOCK_ATTESTOR_FILE: /run/approle/ent/airlock-attestor
+    volumes:
+      - ../../vault-tls/ca-chain.pem:/etc/gold/ca-chain.pem:ro                 # host
+      - ../../.secrets/app/airlock-control-token:/run/airlock-control/token:ro # host
+      - approle-oss-airlock-reader:/run/approle/oss/airlock-reader:ro
+      - approle-oss-airlock-writer:/run/approle/oss/airlock-writer:ro
+      - approle-oss-airlock-verifier:/run/approle/oss/airlock-verifier:ro
+      - approle-oss-airlock-attestor:/run/approle/oss/airlock-attestor:ro
+      - approle-ent-airlock-reader:/run/approle/ent/airlock-reader:ro
+      - approle-ent-airlock-writer:/run/approle/ent/airlock-writer:ro
+      - approle-ent-airlock-verifier:/run/approle/ent/airlock-verifier:ro
+      - approle-ent-airlock-attestor:/run/approle/ent/airlock-attestor:ro
+    depends_on:
+      oss-rotator: { condition: service_healthy }
+      ent-rotator: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3555/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  backend:
+    <<: *hardened
+    image: "${GOLDIE_IMAGE_PREFIX}-backend:${GOLDIE_IMAGE_TAG}"
+    container_name: gold-backend
+    hostname: backend
+    user: "1000:1000"
+    init: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    pids_limit: 128
+    ulimits:
+      core: { soft: 0, hard: 0 }
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/gold/ca-chain.pem
+      VAULT_ADDR: https://vault-oss:8200
+      VAULT_APPROLE_FILE: /run/approle/oss/backend-app
+      VAULT_OSS_CONTROLLER_FILE: /run/approle/oss/migration-controller
+      VAULT_ENT_ADDR: https://vault-ent:8200
+      VAULT_ENT_NAMESPACE: ${GOLD_ENT_NAMESPACE}
+      VAULT_ENT_APPROLE_FILE: /run/approle/ent/backend-app
+      VAULT_ENT_CONTROLLER_FILE: /run/approle/ent/migration-controller
+      AIRLOCK_ADDR: http://airlock:3555
+      AIRLOCK_CONTROL_TOKEN_FILE: /run/airlock-control/token
+      POSTGRES_HOST: postgres
+      POSTGRES_DATABASE: ${GOLD_DB_NAME}
+      BACKEND_PORT: "3443"
+      LOG_LEVEL: info
+    volumes:
+      - ../../vault-tls/ca-chain.pem:/etc/gold/ca-chain.pem:ro                 # host
+      - ../../.secrets/app/airlock-control-token:/run/airlock-control/token:ro # host
+      - approle-oss-backend-app:/run/approle/oss/backend-app:ro
+      - approle-oss-migration-controller:/run/approle/oss/migration-controller:ro
+      - approle-ent-backend-app:/run/approle/ent/backend-app:ro
+      - approle-ent-migration-controller:/run/approle/ent/migration-controller:ro
+    depends_on:
+      oss-rotator: { condition: service_healthy }
+      ent-rotator: { condition: service_healthy }
+      airlock: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    <<: *hardened
+    image: "${GOLDIE_IMAGE_PREFIX}-frontend:${GOLDIE_IMAGE_TAG}"
+    container_name: gold-frontend
+    hostname: frontend
+    user: "101:101"
+    tmpfs: [/tmp]
+    environment:
+      # The official image's entrypoint renders templates here and exports
+      # NGINX_LOCAL_RESOLVERS (Podman's DNS) for the lazy upstream.
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      NGINX_ENVSUBST_OUTPUT_DIR: /tmp
+    ports: ["127.0.0.1:${GOLD_PORT_WEB}:8080"]
+    volumes:
+      # Both PKI roots (make trust-bundle): nginx verifies the backend's
+      # Vault-issued certificate, whichever Vault issued it.
+      - ../../.secrets/vault/trust-bundle.pem:/etc/nginx/ca/vault-trust-bundle.pem:ro  # host
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+networks:
+  default:
+    name: gold-internal
+    external: true
+
+volumes:
+  # role-id, secret-id and metadata of one AppRole each. Persistent: a
+  # recreated rotator keeps tracking the secret-id it issued.
+  approle-oss-backend-app:
+    labels: { io.gold.data: "true" }
+  approle-oss-migration-controller:
+    labels: { io.gold.data: "true" }
+  approle-oss-airlock-reader:
+    labels: { io.gold.data: "true" }
+  approle-oss-airlock-writer:
+    labels: { io.gold.data: "true" }
+  approle-oss-airlock-verifier:
+    labels: { io.gold.data: "true" }
+  approle-oss-airlock-attestor:
+    labels: { io.gold.data: "true" }
+  approle-ent-backend-app:
+    labels: { io.gold.data: "true" }
+  approle-ent-migration-controller:
+    labels: { io.gold.data: "true" }
+  approle-ent-airlock-reader:
+    labels: { io.gold.data: "true" }
+  approle-ent-airlock-writer:
+    labels: { io.gold.data: "true" }
+  approle-ent-airlock-verifier:
+    labels: { io.gold.data: "true" }
+  approle-ent-airlock-attestor:
+    labels: { io.gold.data: "true" }

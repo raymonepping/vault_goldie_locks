@@ -3,7 +3,8 @@
 ## Purpose
 
 Vault OSS is the repeatable source and return target for the migration laboratory. Its host API/UI
-is <http://127.0.0.1:8220>; port 8200 remains free for the separate Vault Reference stack.
+is <https://localhost:8220> (TLS from the lab CA in `vault-tls/`). It is a single Raft node that
+auto-unseals through vault-s.
 
 ## Topology
 
@@ -12,7 +13,7 @@ host :8220 -> Vault OSS :8200
 host :8240 -> nginx :8080 -> backend HTTPS :3443
                               |-> Vault OSS
                               `-> PostgreSQL :5432
-private network -> AirLock :8090 (no host port)
+private network -> AirLock :3555 (no host port)
 ```
 
 Vault exposes only its API/UI on localhost. PostgreSQL, the backend, Vault cluster traffic, and
@@ -33,15 +34,14 @@ Application identities cannot read migration state, AirLock source values, or pr
 ## Start and verify
 
 ```bash
-./scripts/start-vault-oss.sh
-./scripts/verify-vault-oss.sh
-./scripts/verify-airlock-policies.sh
-./scripts/verify-app.sh
+make bootstrap        # first run: both Vaults, PostgreSQL, Terraform, app, verify
+make verify           # any time afterwards
 ```
 
-The start script initializes and unseals OSS when needed, idempotently provisions its engines and
-identities, verifies the trust primitives, and starts the application. Generated bootstrap material
-lives under `.secrets/`, is ignored by Git, and must never be printed or copied into documentation.
+`make vault-bootstrap` initializes the node; `terraform/vault-oss` (the shared module
+`terraform/modules/goldie-target`) provisions its engines, policies and AppRoles;
+`scripts/vault-seed.sh` writes the KV data once. Generated bootstrap material lives under
+`.secrets/`, is ignored by Git, and must never be printed or copied into documentation.
 
 ## Stable paths
 

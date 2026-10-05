@@ -53,6 +53,13 @@ export class DatabaseManager {
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
     });
+    // An idle client can die under the pool: Vault revoking this lease ends
+    // the role's sessions. Without a listener the 'error' event kills the
+    // process; with one, the pool drops the client and the next query's
+    // "role does not exist" rotates to a fresh credential (query() below).
+    newPool.on("error", (error) => {
+      console.error(`Idle database connection lost (${credentials.username}): ${error.message}`);
+    });
 
     try {
       await newPool.query("SELECT current_user, count(*) FROM demo_items");

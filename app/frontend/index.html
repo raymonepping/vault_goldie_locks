@@ -3,42 +3,60 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
+    <meta name="color-scheme" content="light">
     <title>Changing the Locks · Vault Migration</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><polygon points='50,5 95,27.5 95,72.5 50,95 5,72.5 5,27.5' fill='%23f5bf4f'/><polygon points='50,30 70,41.25 70,63.75 50,75 30,63.75 30,41.25' fill='%231c1c1c'/></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='3' y='13' width='26' height='16' rx='4' fill='%230f1a2a'/><path d='M9 13V9a7 7 0 0 1 14 0v4' fill='none' stroke='%230f1a2a' stroke-width='3'/><circle cx='16' cy='21' r='2.6' fill='%23fff'/></svg>">
+    <link rel="preload" href="/fonts/hanken-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body data-view="overview">
-    <header class="site-header">
-      <svg class="hv-logo" viewBox="0 0 65 65" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <path d="M32.5 2L62 18.5V46.5L32.5 63L3 46.5V18.5L32.5 2Z" fill="#1c1c1c" stroke="#4a4433" stroke-width="1.5"/>
-        <path d="M32.5 12L52 23.25V45.75L32.5 57L13 45.75V23.25L32.5 12Z" fill="#f5bf4f" opacity=".95"/>
-        <path d="M24 28L32.5 42L41 28H24Z" fill="#1c1c1c"/>
-      </svg>
-      <div class="shell-brand">
-        <div class="hv-title">Changing the Locks</div>
-        <div class="hv-sub">Vault OSS → Enterprise &nbsp;·&nbsp; Trust Migration Lab</div>
+   <div class="shell" id="shell">
+    <aside class="rail" id="rail" aria-label="Navigation">
+      <a class="brand" href="#overview">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="13" width="26" height="16" rx="4" fill="#0f1a2a"/><path d="M9 13V9a7 7 0 0 1 14 0v4" fill="none" stroke="#0f1a2a" stroke-width="3"/><circle cx="16" cy="21" r="2.6" fill="#fff"/></svg>
+        <span><span class="brand-name">Changing the Locks</span><span class="brand-sub">Goldie Locks · trust migration lab</span></span>
+      </a>
+      <nav class="site-nav" aria-label="Application sections">
+        <div class="rail-group">
+          <div class="rail-group-label">Workspace</div>
+          <a class="rail-link active" href="#overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Overview</a>
+          <a class="rail-link" href="#locks"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Three locks</a>
+          <a class="rail-link" href="#records"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>Protected records</a>
+          <a class="rail-link" href="#activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</a>
+          <a class="rail-link" href="#migration"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>Migration</a>
+        </div>
+      </nav>
+      <div class="rail-group">
+        <div class="rail-group-label">Vault</div>
+        <a class="rail-link ext" href="https://localhost:8220/ui" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/></svg>Vault OSS UI</a>
+        <a class="rail-link ext" href="https://localhost:8230/ui" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8M8 10.2l8 3.6"/></svg>Vault Enterprise UI</a>
       </div>
-      <div class="hv-context">
-        <div class="ctx-item"><span class="ctx-label">Current phase</span><strong class="ctx-value">03 · Staged cutover</strong></div>
+      <div class="rail-foot">
+        <div class="legend" aria-label="Colour legend">
+          <span class="tone-ok"><i></i>healthy · verified</span>
+          <span class="tone-warn"><i></i>attention · moving</span>
+          <span class="tone-denied"><i></i>refused · down</span>
+          <span class="tone-authority"><i></i>identity · authority</span>
+          <span class="tone-cipher"><i></i>key · ciphertext</span>
+        </div>
+      </div>
+    </aside>
+    <button class="scrim" id="scrim" type="button" aria-label="Close navigation" tabindex="-1"></button>
+
+    <header class="bar">
+      <button class="menu-btn" id="menu-btn" type="button" aria-label="Open navigation" aria-controls="rail" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="bar-heading">
+        <div class="bar-title">Vault OSS ⇄ Enterprise</div>
+        <div class="bar-sub"><span id="message" class="good" role="status">Connecting to the trust plane…</span></div>
+      </div>
+      <div class="bar-context">
+        <div class="ctx ctx-hide-narrow"><span class="ctx-label">Phase</span><strong class="ctx-value tone-idle">03 · Staged cutover</strong></div>
         <span class="ctx-sep"></span>
-        <div class="ctx-item"><span class="ctx-label">Trust plane</span><strong class="ctx-value green" id="shell-trust-plane">Connecting…</strong></div>
-        <a class="shell-icon" href="http://127.0.0.1:8220/ui" target="_blank" rel="noopener noreferrer" title="Open Vault OSS UI" aria-label="Open Vault OSS UI">◆</a>
+        <div class="ctx"><span class="ctx-label">Trust plane</span><strong class="ctx-value tone-authority" id="shell-trust-plane">Connecting…</strong></div>
       </div>
     </header>
 
-    <nav class="site-nav" aria-label="Application sections">
-      <a class="nav-link active" href="#overview">⌂ Overview</a>
-      <a class="nav-link" href="#locks">▣ Three Locks</a>
-      <a class="nav-link" href="#records">▤ Protected Records</a>
-      <a class="nav-link" href="#activity">◉ Activity</a>
-      <a class="nav-link" href="#migration">⇄ Migration</a>
-      <span class="nav-spacer"></span>
-      <a class="nav-link external" href="http://127.0.0.1:8220/ui" target="_blank" rel="noopener noreferrer">Vault OSS ↗</a>
-      <a class="nav-link external" href="https://localhost:8443/" target="_blank" rel="noopener noreferrer">Reference Stack ↗</a>
-    </nav>
-
-    <main>
+    <main class="main">
       <header class="hero">
         <div>
           <p class="eyebrow">Vault trust migration laboratory</p>
@@ -254,35 +272,14 @@
 
     </main>
 
-    <footer class="site-footer">
+    <footer class="footer">
       <div class="footer-inner">
-        <span class="footer-left">
-          &copy; 2026 raymonepping
-          <span class="footer-dot">·</span><span class="footer-word">Authenticate</span>
-          <span class="footer-dot">·</span><span class="footer-word">Encrypt</span>
-          <span class="footer-dot">·</span><span class="footer-word">Rotate</span>
-          <span class="footer-dot">·</span><span class="footer-word">Migrate</span>
-        </span>
-        <span class="footer-status" id="request-metrics">Requests — · Errors — · DB rotations —</span>
-        <div class="footer-right">
-          <span id="message" role="status">Connecting to the trust plane…</span>
-          <div class="footer-icons">
-            <a class="footer-icon" href="https://github.com/raymonepping" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.009-.868-.013-1.703-2.782.605-3.369-1.34-3.369-1.34-.454-1.154-1.11-1.462-1.11-1.462-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0 1 12 6.836c.85.004 1.705.115 2.504.337 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
-            </a>
-            <a class="footer-icon" href="https://x.com/doctor_nosql" target="_blank" rel="noopener noreferrer" aria-label="X">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.746l7.73-8.835L2.25 2.25h6.988l4.26 5.637zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
-            </a>
-            <a class="footer-icon" href="https://www.linkedin.com/in/raymonepping/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
-            </a>
-            <a class="footer-icon" href="https://medium.com/@raymonepping" target="_blank" rel="noopener noreferrer" aria-label="Medium">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M13.54 12a6.8 6.8 0 0 1-6.77 6.82A6.8 6.8 0 0 1 0 12a6.8 6.8 0 0 1 6.77-6.82A6.8 6.8 0 0 1 13.54 12zm7.42 0c0 3.54-1.51 6.42-3.38 6.42-1.87 0-3.39-2.88-3.39-6.42s1.52-6.42 3.39-6.42 3.38 2.88 3.38 6.42M24 12c0 3.17-.53 5.75-1.19 5.75-.66 0-1.19-2.58-1.19-5.75s.53-5.75 1.19-5.75C23.47 6.25 24 8.83 24 12z"/></svg>
-            </a>
-          </div>
-        </div>
+        <span class="footer-words"><span class="sig-name" tabindex="0" data-name="raymonepping">raymonepping</span><span>Authenticate</span><span>Encrypt</span><span>Rotate</span><span>Migrate</span></span>
+        <span class="footer-status mono tabular" id="request-metrics">Requests — · Errors — · DB rotations —</span>
       </div>
     </footer>
+   </div>
+    <script src="/shell.js" defer></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

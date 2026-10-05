@@ -1,0 +1,25 @@
+# app/backend/Containerfile — one image base, two targets:
+#   backend  the HTTPS API, migration controller and Vault clients
+#   airlock  the private AirLock service (no host port)
+# Built by `make app-build` (podman build --format docker: OCI drops HEALTHCHECK).
+ARG NODE_IMAGE=docker.io/library/node:22-alpine
+
+FROM ${NODE_IMAGE} AS runtime
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY src ./src
+COPY scripts ./scripts
+# uid 1000: reads the AppRole files the rotators (also uid 1000) write.
+USER node
+
+FROM runtime AS airlock
+EXPOSE 3555
+HEALTHCHECK --interval=10s --timeout=5s --retries=12 --start-period=5s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3555/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+CMD ["node", "src/airlock-service.js"]
+
+FROM runtime AS backend
+EXPOSE 3443
+HEALTHCHECK --interval=10s --timeout=5s --retries=12 --start-period=10s CMD ["node", "scripts/healthcheck.js"]
+CMD ["node", "src/server.js"]

@@ -1,0 +1,55 @@
+# Rendered at start by the image's entrypoint (envsubst only touches variables
+# that exist in the environment, so nginx's own $variables are left alone).
+server {
+  listen 8080;
+  server_name _;
+  root /usr/share/nginx/html;
+  index index.html;
+
+  # Lazy DNS: a literal upstream host is resolved once at startup, so nginx
+  # refuses to start while the backend does not exist and keeps a stale
+  # address after the backend is recreated. A variable upstream is resolved
+  # per request through Podman's DNS.
+  resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+  set $backend https://backend:3443;
+
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy no-referrer always;
+  # Same origin only: fonts are self-hosted, the API is proxied here.
+  add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" always;
+
+  location = /healthz {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+
+  # The backend's certificate is issued by whichever Vault holds PKI
+  # authority. Both PKI roots are in the bundle before any cutover, so a
+  # hot-reloaded leaf from the other Vault verifies without an nginx reload.
+  location /api/ {
+    proxy_pass $backend;
+    proxy_ssl_server_name on;
+    proxy_ssl_name backend.local;
+    proxy_ssl_trusted_certificate /etc/nginx/ca/vault-trust-bundle.pem;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 2;
+    proxy_http_version 1.1;
+    proxy_set_header Host backend.local;
+    proxy_set_header X-Forwarded-Proto http;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 30s;
+  }
+
+  # `expires`, not add_header: an add_header inside a location drops every
+  # server-level header above, CSP included.
+  location /fonts/ {
+    expires 1y;
+    try_files $uri =404;
+  }
+
+  location / {
+    expires -1;
+    try_files $uri $uri/ /index.html;
+  }
+}

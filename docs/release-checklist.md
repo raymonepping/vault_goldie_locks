@@ -14,18 +14,17 @@
 ```bash
 bash -n scripts/*.sh
 npm test --prefix app/backend
-docker compose config --quiet
-./scripts/verify-airlock-policies.sh
+make compose-config
+make tf-plan-all
 ```
 
 ## Runtime validation
 
-With both stacks healthy:
+With the stack healthy (`make doctor` clean):
 
 ```bash
-./scripts/verify-vault-oss.sh
-./scripts/verify-airlock.sh
-./scripts/verify-app.sh
+make verify
+make rotation-test     # changes state: breaks credentials on purpose, all cases must heal
 ```
 
 Validate the Enterprise target from the migration workspace before running the integration proofs.

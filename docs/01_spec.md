@@ -27,9 +27,12 @@ deactivated after returning to OSS.
 | Static KV state | Versioned KV v2 values | Versioned namespace KV v2 values | AirLock current/all-version transfer and immutable proof |
 | Migration state | Controller-owned KV v2 | Mirrored controller-owned KV v2 | Schema v4 newest-copy bootstrap |
 
-The project does not claim implementation of k6, Grafana, Vault Agent templates, auto-unseal,
-Control Groups, Sentinel, quotas, HSM-backed keys, or replication. Those appeared in early research
-but are not part of the current local demonstration.
+Both clusters belong to this repository and run on Podman (`make bootstrap`): vault-oss (Vault
+Community) and vault-ent (Vault Enterprise, one Raft node each), auto-unsealed through a third node,
+vault-s, each with its own Transit key and seal token. Vault Agents are used only on that seal plane
+(they keep each node's seal token fresh); the application authenticates itself with AppRole, and
+rotators keep every secret-id valid. The project does not claim implementation of k6, Grafana,
+Control Groups, Sentinel, quotas, HSM-backed keys, or replication.
 
 ## Trust planes and endpoints
 
@@ -45,10 +48,12 @@ nginx frontend
 Goldie Locks backend -------------------------- PostgreSQL
   |                                                  |
   | AppRole / PKI / Database / Transit / KV          | Transit envelopes only
-  +---------------- Vault OSS ------------------------+
+  +---------------- Vault OSS  (vault-oss, https) ----+
   |
-  +---------------- Vault Enterprise
+  +---------------- Vault Enterprise  (vault-ent, https)
                          namespace: app-production/
+
+vault-oss, vault-ent --- Transit auto-unseal ---> vault-s (keys autounseal-oss, autounseal-ent)
 
 Goldie Locks backend -- private control channel --> AirLock service
                                                       |
@@ -61,12 +66,15 @@ Host-published project ports:
 
 | Port | Bind | Service |
 |---:|---|---|
-| 8220 | `127.0.0.1` | Vault OSS API and UI |
+| 8220 | `127.0.0.1` | Vault OSS API and UI (TLS, lab CA) |
+| 8230 | `127.0.0.1` | Vault Enterprise API and UI (TLS, lab CA) |
+| 8229 | `127.0.0.1` | vault-s, the Transit auto-unseal provider (TLS, lab CA) |
 | 8240 | `127.0.0.1` | Goldie Locks frontend and proxied API |
 
-PostgreSQL, the HTTPS backend, and AirLock have no host ports. Enterprise is reached through the
-external `vault-reference-net` network at `vault-haproxy:8210`; its host endpoint is
-`http://127.0.0.1:8210`.
+PostgreSQL, the HTTPS backend, and AirLock have no host ports. Inside the `gold-internal` Podman
+network the backend reaches `https://vault-oss:8200` and `https://vault-ent:8200` directly and
+verifies both against the lab CA (`vault-tls/ca-chain.pem`). Ports are defaults in
+`config/defaults.env`, overridable in `.env`.
 
 ## The three locks
 

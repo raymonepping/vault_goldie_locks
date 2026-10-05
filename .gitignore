@@ -36,3 +36,12 @@ output/*
 
 /input/*
 /prompts/*
+# ── Podman + Make + Terraform (prompts/podman) ──────────────
+# Tracked defaults, despite *.env above.
+!config/defaults.env
+backups/
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+.terraform.lock.hcl

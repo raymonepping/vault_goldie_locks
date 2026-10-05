@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_URL="${APP_URL:-http://127.0.0.1:8240}"
+APP_URL="${APP_URL:-http://127.0.0.1:$(grep -hE "^GOLD_PORT_WEB=" "$(dirname "$0")/../config/defaults.env" "$(dirname "$0")/../.env" 2>/dev/null | tail -1 | cut -d= -f2)}"
 PROBE_NAME="integration-probe-$(date +%s)"
 PROBE_VALUE="transit-proof-$(openssl rand -hex 8)"
 UPDATED_VALUE="transit-update-$(openssl rand -hex 8)"
@@ -35,9 +35,9 @@ CREATE_RESULT="$(curl -fsS -X POST "${APP_URL}/api/items" \
   --data "$(jq -nc --arg name "${PROBE_NAME}" --arg value "${PROBE_VALUE}" '{name:$name,value:$value}')")"
 ITEM_ID="$(jq -er '.id' <<<"${CREATE_RESULT}")"
 
-POSTGRES_PASSWORD="$(tr -d '\r\n' < .secrets/postgres-admin-password)"
-STORED_VALUE="$(docker compose exec -T -e PGPASSWORD="${POSTGRES_PASSWORD}" postgres \
-  psql -h 127.0.0.1 -U vaultadmin -d changing_locks -Atc \
+# The superuser over the container's socket: this reads what is stored, it
+# does not test a credential.
+STORED_VALUE="$(podman exec gold-postgres psql -U postgres -d changing_locks -Atc \
   "SELECT encrypted_value FROM demo_items WHERE id = ${ITEM_ID}")"
 if [ "${EXPECTED_SOURCE}" = "vault-ent" ]; then
   case "${STORED_VALUE}" in
@@ -88,11 +88,13 @@ jq -e --argjson previous "${DB_ROTATIONS_BEFORE}" \
   '.metrics.errors == 0 and .metrics.startedAt == $started_at and .metrics.databaseRotations > $previous and .metrics.databaseRevocations > 0' \
   <<<"${STATUS_AFTER}" >/dev/null
 
-if docker logs vault-goldie-locks-backend 2>&1 | grep -Fq "${PROBE_VALUE}"; then
+# Capture first: `podman logs | grep -q` fails under pipefail (SIGPIPE).
+BACKEND_LOGS="$(podman logs gold-backend 2>&1)"
+if grep -Fq "${PROBE_VALUE}" <<<"${BACKEND_LOGS}"; then
   echo "ERROR: Probe plaintext appeared in backend logs." >&2
   exit 1
 fi
-if docker logs vault-goldie-locks-backend 2>&1 | grep -Fq "${UPDATED_VALUE}"; then
+if grep -Fq "${UPDATED_VALUE}" <<<"${BACKEND_LOGS}"; then
   echo "ERROR: Updated plaintext appeared in backend logs." >&2
   exit 1
 fi

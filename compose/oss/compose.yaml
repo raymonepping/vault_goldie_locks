@@ -1,0 +1,55 @@
+# compose/oss/compose.yaml — vault-oss, the Vault Community cluster.
+#
+# Auto-unseals through vault-s's Transit key autounseal-oss. The Transit token
+# is delivered as a file and read once at process start by vault-server.sh:
+# the seal agent's sink first, the bootstrap token as fallback. There is no
+# VAULT_TOKEN in the compose environment. Start order is handled by
+# `make vault-up`: vault-s must be unsealed before this node can unseal.
+
+services:
+  vault-oss:
+    image: ${VAULT_IMAGE}
+    container_name: gold-vault-oss
+    hostname: vault-oss
+    user: "100:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      VAULT_ADDR: https://127.0.0.1:8200
+      VAULT_CACERT: /vault/config/tls/ca-chain.pem
+    entrypoint: ["/bin/sh", "/gold/vault-server.sh"]
+    ports: ["127.0.0.1:${GOLD_PORT_VAULT_OSS}:8200"]
+    volumes:
+      - vault-oss-data:/vault/file        # persistent: Raft data
+      - vault-oss-audit:/vault/audit      # persistent: audit log
+      - ../../vault/vault-oss/config.hcl:/vault/config/config.hcl:ro           # host
+      - ../../vault-tls:/vault/config/tls:ro                                    # host
+      - ../../scripts/vault-server.sh:/gold/vault-server.sh:ro                  # host
+      - ../../.secrets/vault/transit-token-oss:/run/secrets/transit-token:ro    # host: bootstrap fallback
+      - seal-token-oss:/run/secrets/seal:ro                                       # seal agent sink: preferred
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [default]
+    healthcheck:
+      # Healthy = the process answers (200 active, 429 standby, 503 sealed,
+      # 501 uninitialized are all "process is fine"). $$ escapes $.
+      test: ["CMD-SHELL", "S=$$(wget -S -qO/dev/null --no-check-certificate 'https://127.0.0.1:8200/v1/sys/health' 2>&1 | awk '/^ *HTTP\\//{print $$2; exit}'); [ -n \"$$S\" ]"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+networks:
+  default:
+    name: gold-internal
+    external: true
+
+volumes:
+  vault-oss-data:
+    labels: { io.gold.data: "true" }
+  vault-oss-audit:
+    labels: { io.gold.data: "true" }
+  # Written by gold-seal-agent-oss (compose/seal).
+  seal-token-oss:
+    external: true
+    name: gold-seal_seal-token-oss

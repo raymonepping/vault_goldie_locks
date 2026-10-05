@@ -108,8 +108,13 @@ The AirLock service has:
   inside the controller trust boundary, although application-token compromise is not.
 - Local UI actions are unauthenticated because port 8240 binds only to localhost. Do not expose it
   remotely without authentication, authorization, CSRF protection, and transport review.
-- Docker host/root compromise defeats container isolation.
-- SecretID bootstrap files exist on the host in `.secrets/` and require host filesystem protection.
+- Podman machine / host root compromise defeats container isolation.
+- `.secrets/` holds the lab's init files (unseal key, root tokens), Terraform state and the three
+  rotators' own credentials. The application's secret-ids are not on the host: they live in
+  per-role Podman volumes, written by the rotators and mounted read-only only where each role is
+  used. Host filesystem protection is still required.
+- AppRole user lockout is shortened to 5 attempts / 30s (all nodes): long enough to stop guessing a
+  CIDR-bound UUID, short enough never to outlast a rotator repair.
 - AirLock skips soft-deleted versions and cannot recover destroyed versions.
 - Transit keys and PKI private keys are not exported or migrated.
 - This laboratory is not a production HA, DR, compliance, or performance benchmark.

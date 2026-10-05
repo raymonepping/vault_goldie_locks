@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_URL="${APP_URL:-http://127.0.0.1:8240}"
+APP_URL="${APP_URL:-http://127.0.0.1:$(grep -hE "^GOLD_PORT_WEB=" "$(dirname "$0")/../config/defaults.env" "$(dirname "$0")/../.env" 2>/dev/null | tail -1 | cut -d= -f2)}"
 
 STATUS="$(curl -fsS "${APP_URL}/api/status")"
 ACTIVE="$(jq -er '.app.activeVault' <<<"${STATUS}")"

@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 
 export class VaultRequestError extends Error {
   constructor(message, { status, method, path } = {}) {
@@ -33,8 +34,23 @@ export class VaultClient {
     }
   }
 
+  // Read at every login, never cached: the rotator replaces the secret-id on
+  // Vault's own schedule and destroys the one it replaced. A directory holds
+  // role-id and secret-id files (written atomically by the rotator); a file is
+  // the JSON {role_id, secret_id} form the tests use.
+  async #readCredentials() {
+    if ((await stat(this.approleFile)).isDirectory()) {
+      const [roleId, secretId] = await Promise.all([
+        readFile(join(this.approleFile, "role-id"), "utf8"),
+        readFile(join(this.approleFile, "secret-id"), "utf8"),
+      ]);
+      return { role_id: roleId.trim(), secret_id: secretId.trim() };
+    }
+    return JSON.parse(await readFile(this.approleFile, "utf8"));
+  }
+
   async #login() {
-    const credentials = JSON.parse(await readFile(this.approleFile, "utf8"));
+    const credentials = await this.#readCredentials();
     const response = await fetch(`${this.address}/v1/auth/approle/login`, {
       method: "POST",
       headers: this.#headers(),

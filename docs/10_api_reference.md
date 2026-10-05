@@ -102,7 +102,7 @@ Reverse record and KV bodies use the same shapes as their forward equivalents.
 
 ## Internal AirLock API
 
-The AirLock service listens only on Docker networks at `http://airlock:3555`. It has no host port.
+The AirLock service listens only on the `gold-internal` Podman network at `http://airlock:3555`. It has no host port.
 Requests require the private `x-airlock-control-token`; the token is read from a mounted file and
 must never be sent to the browser. Internal endpoints are `/health`, `/status`, `/inventory`,
 `/push`, and `/verify-proof`.

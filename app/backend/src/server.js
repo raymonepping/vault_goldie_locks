@@ -10,8 +10,8 @@ import { AirlockGateway } from "./airlock-gateway.js";
 
 const config = {
   port: Number(process.env.BACKEND_PORT || 3443),
-  vaultAddress: process.env.VAULT_ADDR || "http://vault-oss:8200",
-  approleFile: process.env.VAULT_APPROLE_FILE || "/run/vault-bootstrap/vault-oss-approle.json",
+  vaultAddress: process.env.VAULT_ADDR || "https://vault-oss:8200",
+  approleFile: process.env.VAULT_APPROLE_FILE || "/run/approle/oss/backend-app",
   enterpriseVaultAddress: process.env.VAULT_ENT_ADDR || null,
   enterpriseNamespace: process.env.VAULT_ENT_NAMESPACE || "app-production",
   enterpriseApproleFile: process.env.VAULT_ENT_APPROLE_FILE || null,

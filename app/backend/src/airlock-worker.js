@@ -7,7 +7,7 @@ function client(address, file, namespace, label) {
   return new VaultClient({ address, approleFile: file, namespace, label });
 }
 
-const ossAddress = process.env.VAULT_ADDR || "http://vault-oss:8200";
+const ossAddress = process.env.VAULT_ADDR || "https://vault-oss:8200";
 const enterpriseAddress = process.env.VAULT_ENT_ADDR;
 const enterpriseNamespace = process.env.VAULT_ENT_NAMESPACE || "app-production";
 const attestors = {

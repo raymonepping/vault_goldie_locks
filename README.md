@@ -30,46 +30,60 @@ initialized, unsealed, and healthy throughout.
 
 ```text
 Browser
-  └─ http://127.0.0.1:8240 ──► nginx ──► Node.js HTTPS backend :3443
-                                               ├─► PostgreSQL (ciphertext only)
-                                               ├─► Vault OSS  :8220 (host) / :8200 (container)
-                                               ├─► Vault Enterprise HAProxy :8210
-                                               └─► AirLock service (no host port)
-                                                       ├─► scoped OSS AppRoles
-                                                       └─► scoped Enterprise AppRoles
+  └─ http://127.0.0.1:8240 ──► frontend (nginx) ──► backend HTTPS :3443
+                                                       ├─► PostgreSQL (ciphertext only)
+                                                       ├─► vault-oss  https://vault-oss:8200   Vault Community
+                                                       ├─► vault-ent  https://vault-ent:8200   Vault Enterprise, app-production/
+                                                       └─► AirLock (no host port)
+                                                              ├─► 4 scoped OSS AppRoles
+                                                              └─► 4 scoped Enterprise AppRoles
 
-Vault OSS root namespace  ◄─── schema-v4 state ───►  Enterprise app-production/
+vault-oss ─┐ Transit auto-unseal (own key, own token, own seal agent)
+vault-ent ─┴─► vault-s (Shamir 1/1; keys autounseal-oss, autounseal-ent)
+
+gold-oss-rotator, gold-ent-rotator  keep the 12 application secret-ids valid
+gold-seal-rotator + 2 seal agents   keep both nodes' Transit seal tokens valid
 ```
 
-**Published ports (loopback only):**
+Everything runs on Podman, one compose project per stack (`seal`, `oss`, `ent`, `data`, `app`) on
+the network `gold-internal`, driven by `make` and configured by Terraform. The stack is
+self-contained: it needs no other project to be running. See
+[compose/README.md](./compose/README.md) for stacks and persistence and
+[DESIGN.md](./DESIGN.md) for the UI's design system.
+
+**Published ports (loopback only, defaults in `config/defaults.env`):**
 
 | Port | Service |
 |---:|---|
-| `8220` | Vault OSS API and UI |
+| `8220` | Vault OSS API and UI (TLS, lab CA) |
+| `8230` | Vault Enterprise API and UI (TLS, lab CA) |
+| `8229` | vault-s, the seal server (TLS, lab CA) |
 | `8240` | Goldie Locks frontend and proxied API |
 
-The backend, PostgreSQL, AirLock, and all Vault cluster traffic have no host ports. Vault
-Enterprise is reached through the shared external Docker network `vault-reference-net` at
-`http://vault-haproxy:8210`.
+The backend, PostgreSQL, AirLock and the rotators have no host ports. Every Vault listener is TLS
+1.3 with a certificate from the lab CA (`make gen-certs`); nothing skips verification.
 
 ---
 
 ## Prerequisites
 
-- Docker with Compose support
-- `bash`, `curl`, `jq`, `openssl`, Node.js ≥ 22, and the Vault CLI
-- Vault Reference project at `../vault_reference`, running with:
-  - Docker network `vault-reference-net` present
-  - HAProxy reachable at `http://127.0.0.1:8210`
+- Podman with a running machine (`podman machine start`) and `podman compose`
+- `bash`, `curl`, `jq`, `openssl`, `terraform` ≥ 1.5, the Vault CLI; Node.js ≥ 22 for the tests
+- A Vault Enterprise licence (`.hclic`)
+
+`make check` verifies all of it.
 
 ---
 
 ## Quick start
 
 ```bash
-# Start/unseal Vault OSS, provision both Vault targets, and start the application
-./scripts/start-vault-oss.sh
+make env-init
+make license LICENSE_FILE=/path/to/vault.hclic   # without LICENSE_FILE: imported once from ../vault_reference/.env
+make bootstrap                                   # from zero to verified; idempotent
 ```
+
+Then `make up` / `make down` day to day, `make help` for everything else.
 
 Open:
 
@@ -77,34 +91,62 @@ Open:
 |---|---|
 | <http://127.0.0.1:8240/> | Goldie Locks application |
 | <http://127.0.0.1:8240/#migration> | Migration workspace |
-| <http://127.0.0.1:8220/ui> | Vault OSS UI |
-| <https://localhost:8443/> | Vault Reference home |
+| <https://localhost:8220/ui> | Vault OSS UI |
+| <https://localhost:8230/ui> | Vault Enterprise UI (namespace `app-production`) |
 
-`start-vault-oss.sh` generates local bootstrap material under `.secrets/` (gitignored),
-initializes or unseals Vault OSS, provisions both Vault targets, rotates their AppRole credentials,
-and starts the application. Enterprise provisioning is idempotent and scopes every resource to
-`app-production/`.
+### Machine identities
 
-AppRole Secret IDs are reusable for 24 hours while their issued tokens remain short-lived. The
-`vault-approle-rotator` service rotates and verifies all OSS and Enterprise application credentials
-every 12 hours. It authenticates with dedicated 24-hour bootstrap Secret IDs whose policies can
-only read AppRole role IDs and issue new Secret IDs. Each cycle also rotates those two bootstrap
-credentials, and neither Vault root token is mounted in the container. To perform an immediate
-operator-side recovery rotation:
+No person and no `.env` hands the application a Vault credential. The only credentials handed over
+are the three rotators' own (`make rotator-bootstrap`, `secret_id_ttl = 0`, bound to the
+`gold-internal` subnet). Everything else is issued and rotated by machines, on Vault's own answer:
+
+| Identity | Lifetime | Kept valid by | Mounted only into |
+|---|---|---|---|
+| `backend-app`, `migration-controller` (OSS + Enterprise) | secret-id 24h | `gold-oss-rotator`, `gold-ent-rotator` | backend |
+| `airlock-reader/-writer/-verifier/-attestor` (OSS + Enterprise) | secret-id 24h, tokens 10m | the same rotators | AirLock |
+| `seal-oss`, `seal-ent` on vault-s | secret-id 90d, periodic token 24h | `gold-seal-rotator` + one Vault Agent per node | vault-oss / vault-ent (sink volume) |
+
+A rotator checks every 60s, replaces a secret-id when Vault reports less than a third of its life
+left (or no longer recognises it) and destroys the one it replaced. The backend and AirLock read
+role-id and secret-id from disk at every login, so a rotation never restarts anything. A node reads
+its seal token at start: the agent's token first, the bootstrap fallback only if vault-s rejects it.
 
 ```bash
-./scripts/rotate-approle-credentials.sh
+make agents-status        # every identity: secret-id expiry, last rotation, seal tokens
+make rotation-test        # breaks credentials on purpose (5 cases); every one heals
 ```
+
+### Application container images
+
+The backend, frontend, and isolated AirLock service are three independently tagged images, built
+with Podman (`--format docker`, so their healthchecks survive):
+
+```bash
+make app-build                  # localhost/vault-goldie-locks-{backend,airlock,frontend}:latest
+```
+
+To publish, authenticate (`podman login`) and choose a namespaced prefix and an immutable tag:
+
+```bash
+GOLDIE_IMAGE_PREFIX=docker.io/raymonepping/vault-goldie-locks GOLDIE_IMAGE_TAG=v1.1.0 \
+  make images ACTION=build-and-push
+
+GOLDIE_IMAGE_PREFIX=ghcr.io/raymonepping/vault-goldie-locks GOLDIE_IMAGE_TAG=v1.1.0 \
+  make images ACTION=build-and-push
+```
+
+The app stack uses the same variables, so a host that should pull rather than build runs
+`GOLDIE_IMAGE_PREFIX=… GOLDIE_IMAGE_TAG=… make app-up`.
 
 ---
 
 ## Verify the baseline
 
 ```bash
-./scripts/verify-vault-oss.sh           # Trust primitives and principal capabilities
-./scripts/verify-airlock-policies.sh    # AirLock identity separation on both Vaults
-./scripts/verify-airlock.sh             # Transfer integrity, version mapping, immutable proof
-./scripts/verify-app.sh                 # CRUD, Transit routing, pool rotation, TLS reload
+make verify          # vault, database, identity, app — includes the four scripts below
+make verify-app      # CRUD, Transit routing, pool rotation, TLS reload
+make verify-airlock  # transfer integrity, version mapping, immutable proof
+make doctor          # what is wrong, and which make target fixes it
 ```
 
 `GET http://127.0.0.1:8240/api/status` is authoritative for the current active authority.
@@ -135,7 +177,7 @@ it remains available for the reverse demonstration.
 Run the complete idempotent reverse workflow:
 
 ```bash
-./scripts/reset-migration-demo.sh
+make migrate-back
 ```
 
 Or use the reverse controls in `/#migration` (same gate order, opposite direction).
@@ -213,17 +255,22 @@ or proof paths. AirLock credentials are mounted only in the private AirLock cont
 
 ```text
 .
+├── Makefile            Every operation (make help)
+├── DESIGN.md           Daylight Glass, the UI's design system
 ├── app/
 │   ├── backend/        API, Vault clients, migration controller, private AirLock service
 │   └── frontend/       nginx and operator web interface
-├── config/
-│   ├── postgres/       Database schema (001-schema.sql)
-│   └── vault-oss/      Vault OSS server configuration (config.hcl)
-├── scripts/            Start, provision, reset, and verification automation
-├── docs/               Canonical specification, phase guides, security model, runbook, API ref
+├── compose/            One Podman compose project per stack; common rotator and agent
+├── config/defaults.env Image pins, ports, names (override in .env)
+├── postgres/init/      Schema and Vault's two management roles
+├── terraform/          vault-seal, vault-oss, vault-ent roots; modules/goldie-target
+├── vault/              Node configs (HCL) and the seal policies
+├── vault-tls/          Lab CA chain and listener certificate (make gen-certs)
+├── scripts/            What make runs: bootstrap, seal, Terraform, rotation, verification
+├── docs/               Specification, phase guides, security model, runbook, API ref, STATE.md
 ├── input/              Historical research input and adopted decision records
-├── prompts/            Reusable implementation and review prompts
-└── .secrets/           Generated local bootstrap material — gitignored, never documentation input
+├── prompts/            Reusable prompts; prompts/podman/ is the Podman + Terraform migration
+└── .secrets/           Generated local material — gitignored, never documentation input
 ```
 
 Start reading at [docs/README.md](./docs/README.md).
@@ -243,20 +290,21 @@ Start reading at [docs/README.md](./docs/README.md).
   values; destroyed versions are reported and cannot be migrated.
 - **Enterprise is never retired.** Every workflow deactivates only this application's client.
   Vault Enterprise nodes, the `app-production/` namespace, engines, and data are never modified.
-- **Not implemented:** Control Groups, Sentinel, quotas, HSM-backed keys, replication, Vault
-  Agent, auto-unseal, observability stacks, or continuous load testing.
+- **Single-node clusters.** Each Vault is one Raft node; the demo is about trust migration, not
+  HA. A second node needs only its own config with a `retry_join`.
+- **Not implemented:** Control Groups, Sentinel, quotas, HSM-backed keys, replication,
+  observability stacks, or continuous load testing.
 
 ---
 
 ## Troubleshooting and shutdown
 
-See [docs/09_operator_runbook.md](./docs/09_operator_runbook.md) for recovery procedures,
-including expired AppRole SecretIDs, frontend connectivity issues, and divergent KV history.
-
-Normal shutdown (stops only Goldie Locks containers):
+Start with `make doctor`. See [docs/09_operator_runbook.md](./docs/09_operator_runbook.md) for
+recovery procedures, including refused AppRole logins, a revoked seal token, frontend connectivity,
+and divergent KV history.
 
 ```bash
-docker compose stop frontend backend airlock vault-oss postgres
+make down                         # stop everything; containers and volumes are kept
+make backup                       # Raft snapshots of all three nodes, pg_dump, .secrets tar
+CONFIRM=DELETE make clean-slate   # remove containers and volumes (backs up first)
 ```
-
-Do **not** stop or alter the Vault Reference Enterprise stack as part of this project's cleanup.

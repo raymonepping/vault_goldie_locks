@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — Podman, Make, Terraform; self-contained Enterprise
+
+### Changed
+
+- Runs on Podman: one compose project per stack (`seal`, `oss`, `ent`, `data`, `app`) on network
+  `gold-internal`, every operation behind `make` (`make help`). `docker-compose.yml` is gone.
+- **Vault Enterprise is part of this repository** (`vault-ent`, 2.0.4-ent, namespace
+  `app-production/`). Nothing depends on vault_reference anymore; its licence is imported once into
+  `.secrets/vault/license.hclic` (`make license`) and mounted as a file.
+- Vault OSS moved from file storage, HTTP and a Shamir key held by an unseal sidecar to Raft, TLS
+  1.3 and Transit auto-unseal through a new seal node, `vault-s`. Each cluster has its own key,
+  token and seal agent.
+- Provisioning is Terraform (`terraform/vault-{seal,oss,ent}`, module `goldie-target` applied to
+  both targets) plus a create-only KV seed; the two imperative provisioning scripts are gone.
+- PostgreSQL 17.11; each Vault connects as its own non-superuser management role, root-rotated so
+  only Vault knows the password.
+- Machine identities: per-cluster rotators keep all twelve application secret-ids valid on Vault's
+  answer (one volume per role, mounted only where used); a seal rotator and two Vault Agents keep
+  the seal tokens fresh. The only hand-over is the rotators' own credential.
+- UI: Daylight Glass design system (`DESIGN.md`), self-hosted fonts, same-origin CSP; every
+  behaviour, endpoint and id unchanged.
+
+### Added
+
+- `make bootstrap`, `up`, `down`, `verify` (sections vault, database, identity, app), `doctor`,
+  `rotation-test` (five self-healing cases), `agents-status`, `agents-recover`, `rotate-now`,
+  `seal-token-status`, `backup`, `clean-slate`, `tf-plan-all`, `db-rotate-root`.
+
+### Fixed
+
+- The backend exited when Vault revoked a lease whose idle pool connection it terminated (no
+  `'error'` listener on the `pg` pool).
+- AppRole user lockout (Vault default 15 minutes) could outlast a secret-id repair by far; bounded
+  to 5 attempts / 30s on every node.
+- Revocation statements could not end a revoked role's sessions as a non-superuser
+  (`createrole_self_grant = 'inherit'` on the management roles).
+
 ## [1.0.0] — Initial release
 
 ### Added

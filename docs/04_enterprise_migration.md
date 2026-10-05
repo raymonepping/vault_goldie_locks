@@ -1,35 +1,33 @@
 # Phase 2: Vault Enterprise landing zone
 
-Vault Enterprise is the existing Vault Reference primary cluster. Goldie Locks uses a dedicated
-`app-production/` namespace while leaving the cluster and other tenants unchanged.
+Vault Enterprise is this repository's own `vault-ent` node (Vault Enterprise 2.0.4, single-node
+Raft, auto-unsealed through vault-s). Goldie Locks uses a dedicated `app-production/` namespace and
+never touches the root namespace's data. Until 2026-10-05 the Enterprise side was vault_reference's
+primary cluster; the stack is now self-contained.
 
 | Setting | Value |
 |---|---|
-| Reference project | `/Users/raymon.epping/Documents/VSC/Personal/vault_reference` |
-| Host endpoint | `http://127.0.0.1:8210` |
-| Container endpoint | `http://vault-haproxy:8210` |
-| Docker network | `vault-reference-net` |
+| Host endpoint | `https://localhost:8230` (lab CA) |
+| Container endpoint | `https://vault-ent:8200` on `gold-internal` |
 | Namespace | `app-production/` |
-
-Port 8210 is the Reference stack HAProxy endpoint. Goldie Locks never targets a specific Vault node.
+| Licence | `.secrets/vault/license.hclic`, mounted read-only, named by `license_path` (`make license`) |
 
 ## Provision
 
-Start the Reference stack according to its own runbook, then run:
-
 ```bash
-./scripts/provision-enterprise-target.sh
+make tf-ent     # namespace + the goldie-target module inside it
+make seed       # KV data, create-only
 ```
 
-Provisioning creates or reconciles the namespace-local KV v2, Transit, PKI, Database, AppRole,
-application configuration, runtime role, migration-controller role, and four AirLock roles. The
-Reference root token is used only by the host-side provisioning script and is not copied into this
-project.
+`terraform/vault-ent` creates the namespace and applies the same module as vault-oss through a
+provider scoped to `app-production/`: KV v2, Transit, PKI, Database (usernames `v-ent-…`), the
+runtime role, the migration-controller role, the four AirLock roles and the rotator role.
+`make bootstrap` does all of this on a first run.
 
 ## Validate
 
 ```bash
-./scripts/verify-airlock-policies.sh
+make verify     # sections vault, database, identity, app
 ```
 
 The frontend's **Validate connection** action is the Enterprise target verifier: it authenticates

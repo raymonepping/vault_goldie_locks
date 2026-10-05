@@ -1,0 +1,6 @@
+node_modules
+npm-debug.log
+test
+# macOS AppleDouble/provenance files break builds ("Unexpected \x00").
+._*
+.DS_Store

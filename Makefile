@@ -210,6 +210,7 @@ app-down: ## (changes state) Stop the app stack
 app-rebuild: ## (changes state) Rebuild the images and recreate the services (after editing app/)
 	@./scripts/app-build.sh $(TARGETS)
 	@./scripts/compose.sh app up -d --force-recreate airlock backend frontend
+	@./scripts/compose.sh app rm -f volume-init
 
 open: ## Print the UI and Vault addresses
 	@bash -c '. ./scripts/common.sh && \

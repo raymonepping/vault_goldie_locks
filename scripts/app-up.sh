@@ -26,5 +26,6 @@ for t in backend airlock frontend; do podman image exists "$prefix-$t:$tag" || m
 
 "$GOLD_ROOT/scripts/network.sh"
 "$GOLD_ROOT/scripts/compose.sh" app up -d
+"$GOLD_ROOT/scripts/compose.sh" app rm -f volume-init # finished one-shot
 echo
 echo "Goldie Locks: http://127.0.0.1:$(gold_conf GOLD_PORT_WEB)/"

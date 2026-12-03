@@ -42,6 +42,7 @@ if [ -s "$GOLD_STATE/rotator-seal/secret-id" ]; then
     done
     echo "seal-up: gold-seal-agent-$c healthy — fresh seal token in its sink"
   done
+  compose rm -f volume-init # finished one-shot; a failed start keeps it, with its logs
 else
   echo "seal-up: seal plane identity not set up yet (make tf-seal && make rotator-bootstrap)"
 fi

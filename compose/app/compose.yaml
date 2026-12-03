@@ -43,6 +43,9 @@ x-rotator: &rotator
     retries: 5
 
 x-rotator-env: &rotator-env
+  # uid 1000 has no passwd entry, so HOME would be empty and the vault CLI
+  # fails with "failed to get token helper". /home/vault is the tmpfs above.
+  HOME: /home/vault
   VAULT_CACERT: /vault/tls/ca-chain.pem
   TARGET_ROLES: backend-app migration-controller airlock-reader airlock-writer airlock-verifier airlock-attestor
   ROTATOR_CREDS_DIR: /run/rotator

@@ -104,7 +104,8 @@ pass() {
     if needs_rotation "$token" "$role"; then rotate "$token" "$role" || rc=1; fi
   done
   VAULT_TOKEN="$token" vault token revoke -self >/dev/null 2>&1 || true
-  date +%s >/tmp/last-pass
+  # The healthcheck reads this: only a pass that fully worked counts.
+  [ "$rc" -eq 0 ] && date +%s >/tmp/last-pass
   return $rc
 }
 

@@ -29,7 +29,7 @@ section_vault() {
   echo "vault"
   local s c node
   check "certificate chain verifies" openssl verify -CAfile vault-tls/ca-chain.pem vault-tls/vault.crt
-  for node in $GOLD_NODES; do check "gold-$node healthy" healthy "gold-$node"; done
+  for node in $GOLD_NODES; do check "$(vault_container "$node") healthy" healthy "$(vault_container "$node")"; done
 
   vault_node vault-s
   s=$(vault_json 2>/dev/null || echo '{}')
@@ -131,26 +131,26 @@ section_identity() {
   echo "identity"
   local c r life caps
   for c in oss ent; do
-    check "gold-$c-rotator healthy" healthy "gold-$c-rotator"
+    check "$(gold_container "$c-rotator") healthy" healthy "$(gold_container "$c-rotator")"
     for r in $APP_ROLES; do
-      life=$(secret_id_life_s "gold-$c-rotator" "$r" || echo 0)
+      life=$(secret_id_life_s "$(gold_container "$c-rotator")" "$r" || echo 0)
       if [ "${life:-0}" -ge 82800 ] && [ "${life:-0}" -le 86400 ]; then
         ok "$c/$r: Vault accepts the secret-id on disk (lives $((life / 3600))h)"
       else
         bad "$c/$r: Vault accepts the secret-id on disk, ~24h life (got ${life:-?}s)"
       fi
     done
-    caps=$(rotator_caps "gold-$c-rotator" database/creds/backend-app 2>/dev/null || echo error)
+    caps=$(rotator_caps "$(gold_container "$c-rotator")" database/creds/backend-app 2>/dev/null || echo error)
     check "$c rotator cannot read database/creds/backend-app ($caps)" test "$caps" = deny
-    caps=$(rotator_caps "gold-$c-rotator" secret/data/changing-locks/static/customer-api 2>/dev/null || echo error)
+    caps=$(rotator_caps "$(gold_container "$c-rotator")" secret/data/changing-locks/static/customer-api 2>/dev/null || echo error)
     check "$c rotator cannot read static KV ($caps)" test "$caps" = deny
   done
   # Seal plane (prompt 05.01).
   local st
-  check "gold-seal-rotator healthy" healthy gold-seal-rotator
+  check "$(gold_container seal-rotator) healthy" healthy "$(gold_container seal-rotator)"
   for c in oss ent; do
-    check "gold-seal-agent-$c healthy" healthy "gold-seal-agent-$c"
-    life=$(secret_id_life_s gold-seal-rotator "seal-$c" || echo 0)
+    check "$(gold_container "seal-agent-$c") healthy" healthy "$(gold_container "seal-agent-$c")"
+    life=$(secret_id_life_s "$(gold_container seal-rotator)" "seal-$c" || echo 0)
     if [ "${life:-0}" -ge $((89 * 86400)) ]; then
       ok "seal-$c secret-id lives $((life / 86400)) days (vault-s approle tune holds)"
     else
@@ -159,7 +159,7 @@ section_identity() {
     st=$("$GOLD_ROOT/scripts/seal-token-status.sh" "$c" 2>/dev/null || true)
     if grep -q "valid (source: seal agent sink)" <<<"$st"; then ok "vault-$c runs on its seal agent's token, and vault-s accepts it"; else bad "vault-$c runs on its seal agent's token ($(head -1 <<<"$st"))"; fi
   done
-  caps=$(rotator_caps gold-seal-rotator transit/decrypt/autounseal-oss 2>/dev/null || echo error)
+  caps=$(rotator_caps "$(gold_container seal-rotator)" transit/decrypt/autounseal-oss 2>/dev/null || echo error)
   check "seal rotator cannot use the Transit seal keys ($caps)" test "$caps" = deny
 
   # The backend sees only its two roles per cluster, AirLock only its four.

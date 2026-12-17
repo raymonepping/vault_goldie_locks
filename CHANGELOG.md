@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Container names have one dash, after the prefix: `gold-vault_s`, `gold-vault_oss`, `gold-vault_ent`,
+  `gold-seal_rotator`, `gold-seal_agent_oss`, `gold-seal_agent_ent`, `gold-oss_rotator`,
+  `gold-ent_rotator`, `gold-seal_volume_init`, `gold-app_volume_init` (Podman tools showed only the
+  part after the last dash). Hostnames keep their dashes. Scripts derive every name in one helper,
+  `gold_container` in `scripts/names.sh`. Switch over with `make down && make up`.
+
 - The backend exited when Vault revoked a lease whose idle pool connection it terminated (no
   `'error'` listener on the `pg` pool).
 - AppRole user lockout (Vault default 15 minutes) could outlast a secret-id repair by far; bounded

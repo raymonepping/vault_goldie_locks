@@ -8,11 +8,11 @@ wrapper sets the project name, project directory and both env files
 
 | Stack | Contains | Needs first |
 | --- | --- | --- |
-| `seal` | `gold-vault-s`: single-node Raft, Shamir 1-of-1, Transit keys `autounseal-oss` and `autounseal-ent`. Never unseals itself; `make unseal` does. `gold-seal-rotator` keeps the secret-ids of `seal-oss` and `seal-ent` valid; `gold-seal-agent-oss` / `-ent` keep each node's Transit seal token fresh in its own sink volume. | network, TLS; rotator and agents need `make tf-seal` and `make rotator-bootstrap` |
-| `oss` | `gold-vault-oss`: Vault Community, auto-unseals through vault-s. | vault-s unsealed |
-| `ent` | `gold-vault-ent`: Vault Enterprise (licence file), auto-unseals through vault-s; the app lives in namespace `app-production/`. | vault-s unsealed, `make license` |
+| `seal` | `gold-vault_s`: single-node Raft, Shamir 1-of-1, Transit keys `autounseal-oss` and `autounseal-ent`. Never unseals itself; `make unseal` does. `gold-seal_rotator` keeps the secret-ids of `seal-oss` and `seal-ent` valid; `gold-seal_agent_oss` / `-ent` keep each node's Transit seal token fresh in its own sink volume. | network, TLS; rotator and agents need `make tf-seal` and `make rotator-bootstrap` |
+| `oss` | `gold-vault_oss`: Vault Community, auto-unseals through vault-s. | vault-s unsealed |
+| `ent` | `gold-vault_ent`: Vault Enterprise (licence file), auto-unseals through vault-s; the app lives in namespace `app-production/`. | vault-s unsealed, `make license` |
 | `data` | `gold-postgres`: PostgreSQL 17, database `changing_locks`, management roles `vault_oss_mgmt` and `vault_ent_mgmt`. No host port. | network |
-| `app` | `gold-oss-rotator`, `gold-ent-rotator` (six AppRole secret-ids each), `gold-airlock`, `gold-backend`, `gold-frontend` (:8240). | both Vaults configured by Terraform, postgres, trust bundle |
+| `app` | `gold-oss_rotator`, `gold-ent_rotator` (six AppRole secret-ids each), `gold-airlock`, `gold-backend`, `gold-frontend` (:8240). | both Vaults configured by Terraform, postgres, trust bundle |
 
 ## Persistence
 

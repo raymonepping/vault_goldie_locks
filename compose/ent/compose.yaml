@@ -9,7 +9,7 @@
 services:
   vault-ent:
     image: ${VAULT_ENT_IMAGE}
-    container_name: gold-vault-ent
+    container_name: gold-vault_ent
     hostname: vault-ent
     user: "100:1000"
     cap_drop: [ALL]
@@ -50,7 +50,7 @@ volumes:
     labels: { io.gold.data: "true" }
   vault-ent-audit:
     labels: { io.gold.data: "true" }
-  # Written by gold-seal-agent-ent (compose/seal).
+  # Written by gold-seal_agent_ent (compose/seal).
   seal-token-ent:
     external: true
     name: gold-seal_seal-token-ent

@@ -42,7 +42,7 @@ services:
   vault-s:
     <<: *hardened
     image: ${VAULT_IMAGE}
-    container_name: gold-vault-s
+    container_name: gold-vault_s
     hostname: vault-s
     environment:
       VAULT_ADDR: https://127.0.0.1:8200
@@ -71,7 +71,7 @@ services:
   # run as 100:1000.
   volume-init:
     image: ${ALPINE_IMAGE}
-    container_name: gold-seal-volume-init
+    container_name: gold-seal_volume_init
     user: "0:0"
     network_mode: none
     entrypoint: ["/bin/sh", "-c", "chown 100:1000 /sink-oss /sink-ent /approle-oss /approle-ent && chmod 750 /sink-oss /sink-ent && chmod 700 /approle-oss /approle-ent && echo '[volume-init] done'"]
@@ -85,7 +85,7 @@ services:
   seal-rotator:
     <<: *hardened
     image: ${VAULT_IMAGE}
-    container_name: gold-seal-rotator
+    container_name: gold-seal_rotator
     hostname: seal-rotator
     read_only: true
     tmpfs: [/tmp, /home/vault]
@@ -117,7 +117,7 @@ services:
 
   seal-agent-oss:
     <<: *agent
-    container_name: gold-seal-agent-oss
+    container_name: gold-seal_agent_oss
     hostname: seal-agent-oss
     environment:
       AGENT_NAME: seal-oss
@@ -134,7 +134,7 @@ services:
 
   seal-agent-ent:
     <<: *agent
-    container_name: gold-seal-agent-ent
+    container_name: gold-seal_agent_ent
     hostname: seal-agent-ent
     environment:
       AGENT_NAME: seal-ent

@@ -7,12 +7,14 @@
 # gold-internal subnet, and no secret-id ever reaches the host. Every token is
 # revoked straight after its capability check.
 set -euo pipefail
+# shellcheck source=scripts/names.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/names.sh"
 PROBE_RUN_ID="00000000-0000-4000-8000-000000000000"
 PROOF="secret/data/changing-locks/airlock-proof/${PROBE_RUN_ID}"
 
 # caps <cluster> <role> → JSON of sys/capabilities-self for the three paths
 caps() {
-  podman exec -e PROOF="$PROOF" "gold-$1-rotator" sh -c '
+  podman exec -e PROOF="$PROOF" "$(gold_container "$1-rotator")" sh -c '
     d=/run/approle/'"$2"'
     t=$(vault write -field=token auth/approle/login role_id="$(cat $d/role-id)" secret_id="$(cat $d/secret-id)") || exit 1
     VAULT_TOKEN=$t vault write -format=json sys/capabilities-self \

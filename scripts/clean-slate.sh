@@ -28,7 +28,7 @@ if [ -z "$answer" ]; then
 fi
 [ "$answer" = DELETE ] || { echo "clean-slate: aborted, nothing changed."; exit 1; }
 
-if [ "${SKIP_BACKUP:-0}" != 1 ] && [ "$(gold_container_state gold-vault-oss)" = running ] && [ -s "$GOLD_STATE/oss-init.json" ]; then
+if [ "${SKIP_BACKUP:-0}" != 1 ] && [ "$(gold_container_state "$(gold_container vault-oss)")" = running ] && [ -s "$GOLD_STATE/oss-init.json" ]; then
   "$GOLD_ROOT/scripts/backup.sh" || {
     echo "clean-slate: backup failed; nothing removed. SKIP_BACKUP=1 to start over without one." >&2
     exit 1

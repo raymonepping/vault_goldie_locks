@@ -32,15 +32,15 @@ if [ -s "$GOLD_STATE/rotator-seal/secret-id" ]; then
   compose up -d
   for c in oss ent; do
     n=0
-    until [ "$(podman container inspect "gold-seal-agent-$c" --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ]; do
+    until [ "$(podman container inspect "$(gold_container "seal-agent-$c")" --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ]; do
       n=$((n + 1))
       if [ "$n" -ge 60 ]; then
-        echo "seal-up: WARNING gold-seal-agent-$c is not healthy after 120s; vault-$c will fall back to its bootstrap token (make agents-recover)" >&2
+        echo "seal-up: WARNING $(gold_container "seal-agent-$c") is not healthy after 120s; vault-$c will fall back to its bootstrap token (make agents-recover)" >&2
         continue 2
       fi
       sleep 2
     done
-    echo "seal-up: gold-seal-agent-$c healthy — fresh seal token in its sink"
+    echo "seal-up: $(gold_container "seal-agent-$c") healthy — fresh seal token in its sink"
   done
   compose rm -f volume-init # finished one-shot; a failed start keeps it, with its logs
 else

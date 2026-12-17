@@ -7,7 +7,7 @@ set -eu
 # read once, here: a replaced token is used from the next start on.
 #
 #   /run/secrets/seal/transit-token  seal agent sink (identity seal-<cluster>,
-#                                    kept fresh by gold-seal-agent-<cluster>). Preferred.
+#                                    kept fresh by gold-seal_agent_<cluster>). Preferred.
 #   /run/secrets/transit-token       issued by `make vault-bootstrap`. Used on
 #                                    the very first start, before the seal
 #                                    agent exists, and as a fallback.

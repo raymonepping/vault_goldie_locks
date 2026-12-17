@@ -41,8 +41,8 @@ Browser
 vault-oss ─┐ Transit auto-unseal (own key, own token, own seal agent)
 vault-ent ─┴─► vault-s (Shamir 1/1; keys autounseal-oss, autounseal-ent)
 
-gold-oss-rotator, gold-ent-rotator  keep the 12 application secret-ids valid
-gold-seal-rotator + 2 seal agents   keep both nodes' Transit seal tokens valid
+gold-oss_rotator, gold-ent_rotator  keep the 12 application secret-ids valid
+gold-seal_rotator + 2 seal agents   keep both nodes' Transit seal tokens valid
 ```
 
 Everything runs on Podman, one compose project per stack (`seal`, `oss`, `ent`, `data`, `app`) on
@@ -103,9 +103,9 @@ are the three rotators' own (`make rotator-bootstrap`, `secret_id_ttl = 0`, boun
 
 | Identity | Lifetime | Kept valid by | Mounted only into |
 |---|---|---|---|
-| `backend-app`, `migration-controller` (OSS + Enterprise) | secret-id 24h | `gold-oss-rotator`, `gold-ent-rotator` | backend |
+| `backend-app`, `migration-controller` (OSS + Enterprise) | secret-id 24h | `gold-oss_rotator`, `gold-ent_rotator` | backend |
 | `airlock-reader/-writer/-verifier/-attestor` (OSS + Enterprise) | secret-id 24h, tokens 10m | the same rotators | AirLock |
-| `seal-oss`, `seal-ent` on vault-s | secret-id 90d, periodic token 24h | `gold-seal-rotator` + one Vault Agent per node | vault-oss / vault-ent (sink volume) |
+| `seal-oss`, `seal-ent` on vault-s | secret-id 90d, periodic token 24h | `gold-seal_rotator` + one Vault Agent per node | vault-oss / vault-ent (sink volume) |
 
 A rotator checks every 60s, replaces a secret-id when Vault reports less than a third of its life
 left (or no longer recognises it) and destroys the one it replaced. The backend and AirLock read

@@ -59,7 +59,7 @@ services:
   # One-shot: Podman creates named volumes owned by root.
   volume-init:
     image: ${ALPINE_IMAGE}
-    container_name: gold-app-volume-init
+    container_name: gold-app_volume_init
     user: "0:0"
     network_mode: none
     entrypoint: ["/bin/sh", "-c", "for d in /v/*; do chown 1000:1000 $$d && chmod 700 $$d; done; echo '[volume-init] done'"]
@@ -80,7 +80,7 @@ services:
 
   oss-rotator:
     <<: *rotator
-    container_name: gold-oss-rotator
+    container_name: gold-oss_rotator
     hostname: oss-rotator
     environment:
       <<: *rotator-env
@@ -98,7 +98,7 @@ services:
 
   ent-rotator:
     <<: *rotator
-    container_name: gold-ent-rotator
+    container_name: gold-ent_rotator
     hostname: ent-rotator
     environment:
       <<: *rotator-env

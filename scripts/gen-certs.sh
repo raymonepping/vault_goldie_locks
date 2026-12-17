@@ -8,6 +8,8 @@
 #
 # Usage: gen-certs.sh [--reissue | --status]
 set -euo pipefail
+# shellcheck source=scripts/names.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/names.sh"
 umask 077
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -91,7 +93,7 @@ EOF
 
 sighup_nodes() {
   local n
-  for n in gold-vault-s gold-vault-oss gold-vault-ent; do
+  for n in "$(gold_container vault-s)" "$(gold_container vault-oss)" "$(gold_container vault-ent)"; do
     if [ "$(podman container inspect "$n" --format '{{.State.Running}}' 2>/dev/null)" = true ]; then
       # Vault reloads its listener certificate on SIGHUP: no restart, no unseal.
       podman kill --signal HUP "$n" >/dev/null && echo "gen-certs: SIGHUP → $n"

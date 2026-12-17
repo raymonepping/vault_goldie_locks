@@ -37,7 +37,7 @@ deliver() {
     jq -e '.data.secret_id_accessor' <<<"$out" >/dev/null 2>&1; then
     echo "rotator-bootstrap: $c/$role secret-id is still valid — kept"
   else
-    vault write -field=secret_id -f "auth/approle/role/$role/secret-id" metadata=consumer="gold-$c-rotator" >"$dir/secret-id.tmp"
+    vault write -field=secret_id -f "auth/approle/role/$role/secret-id" metadata=consumer="$(gold_container "$c-rotator")" >"$dir/secret-id.tmp"
     cat "$dir/secret-id.tmp" >"$dir/secret-id"
     rm -f "$dir/secret-id.tmp"
     echo "rotator-bootstrap: $c/$role secret-id issued (${dir#"$GOLD_ROOT"/})"

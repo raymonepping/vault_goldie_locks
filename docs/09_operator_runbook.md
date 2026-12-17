@@ -96,9 +96,9 @@ KV, and client activation state.
 
 | Identity | Kept valid by | Consumed by |
 | --- | --- | --- |
-| 6 AppRoles on vault-oss (backend-app, migration-controller, airlock-reader/-writer/-verifier/-attestor) | `gold-oss-rotator` | backend (2), AirLock (4) |
-| The same 6 in vault-ent's `app-production/` | `gold-ent-rotator` | backend (2), AirLock (4) |
-| `seal-oss`, `seal-ent` on vault-s | `gold-seal-rotator` | `gold-seal-agent-oss` / `-ent` → Transit seal token of vault-oss / vault-ent |
+| 6 AppRoles on vault-oss (backend-app, migration-controller, airlock-reader/-writer/-verifier/-attestor) | `gold-oss_rotator` | backend (2), AirLock (4) |
+| The same 6 in vault-ent's `app-production/` | `gold-ent_rotator` | backend (2), AirLock (4) |
+| `seal-oss`, `seal-ent` on vault-s | `gold-seal_rotator` | `gold-seal_agent_oss` / `_ent` → Transit seal token of vault-oss / vault-ent |
 | The three rotators' own AppRoles | `make rotator-bootstrap` (the only hand-over) | the rotators |
 
 Application secret-ids live 24h; the rotators check every 60s and replace one when Vault reports

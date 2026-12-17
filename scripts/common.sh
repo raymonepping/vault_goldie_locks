@@ -42,7 +42,9 @@ vault_node_of() {
   esac
 }
 
-vault_container() { printf 'gold-%s' "$1"; }
+# shellcheck source=scripts/names.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/names.sh"
+vault_container() { gold_container "$1"; }
 
 # Point VAULT_ADDR at one node's published port. The certificate carries
 # "localhost" and 127.0.0.1 as SANs, so no server-name override is needed.

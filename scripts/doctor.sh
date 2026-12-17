@@ -24,12 +24,12 @@ fi
 openssl verify -CAfile vault-tls/ca-chain.pem vault-tls/vault.crt >/dev/null 2>&1 && good "listener certificate verifies" || fix "listener certificate missing or does not verify" "make gen-certs"
 
 echo "containers"
-for c in gold-vault-s gold-seal-rotator gold-seal-agent-oss gold-seal-agent-ent gold-vault-oss gold-vault-ent \
-  gold-postgres gold-oss-rotator gold-ent-rotator gold-airlock gold-backend gold-frontend; do
+for s in vault-s seal-rotator seal-agent-oss seal-agent-ent vault-oss vault-ent postgres oss-rotator ent-rotator airlock backend frontend; do
+  c=$(gold_container "$s")
   s=$(gold_container_state "$c")
   case "$c:$s" in
   *:running) good "$c running" ;;
-  gold-vault-* | gold-seal-*) fix "$c is $s" "make vault-up" ;;
+  gold-vault_* | gold-seal_*) fix "$c is $s" "make vault-up" ;;
   gold-postgres:*) fix "$c is $s" "make data-up" ;;
   *) fix "$c is $s" "make app-up" ;;
   esac
@@ -76,7 +76,7 @@ echo "identity"
 for plane in seal oss ent; do
   [ -s "$GOLD_STATE/rotator-$plane/secret-id" ] && good "rotator-$plane credential present" ||
     fix "the $plane rotator has no credential" "make tf-all && make rotator-bootstrap"
-  rot=gold-$plane-rotator
+  rot=$(gold_container "$plane-rotator")
   [ "$(gold_container_state "$rot")" = running ] || continue
   if podman exec "$rot" sh -c 't=$(vault write -field=token auth/approle/login role_id="$(cat /run/rotator/role-id)" secret_id="$(cat /run/rotator/secret-id)" 2>/dev/null) && VAULT_TOKEN=$t vault token revoke -self >/dev/null 2>&1' 2>/dev/null; then
     good "$rot can log in"
@@ -85,12 +85,12 @@ for plane in seal oss ent; do
   fi
 done
 for c in oss ent; do
-  agent=gold-seal-agent-$c
+  agent=$(gold_container "seal-agent-$c")
   if [ "$(gold_container_state "$agent")" = running ] &&
     ! podman exec "$agent" sh -c 'VAULT_TOKEN=$(cat "$TOKEN_FILE" 2>/dev/null) vault token lookup >/dev/null 2>&1' 2>/dev/null; then
     fix "$agent's token is missing or rejected (its watchdog restarts it within ~1 minute)" "make agents-recover"
   fi
-  [ "$(gold_container_state "gold-vault-$c")" = running ] || continue
+  [ "$(gold_container_state "$(gold_container "vault-$c")")" = running ] || continue
   st=$("$GOLD_ROOT/scripts/seal-token-status.sh" "$c" 2>/dev/null) && sc=0 || sc=$?
   if [ "$sc" -ne 0 ]; then
     fix "vault-$c's seal token REJECTED by vault-s: it runs, but would not unseal after a restart" "make vault-recreate NODE=$c"

@@ -41,7 +41,7 @@ resource "vault_auth_backend" "approle" {
 }
 
 # One identity per node (decision D7): the Transit seal token each node
-# starts with, kept fresh by gold-seal-agent-<cluster>.
+# starts with, kept fresh by gold-seal_agent_<cluster>.
 resource "vault_approle_auth_backend_role" "seal" {
   for_each  = toset(["oss", "ent"])
   backend   = vault_auth_backend.approle.path

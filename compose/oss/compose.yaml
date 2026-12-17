@@ -9,7 +9,7 @@
 services:
   vault-oss:
     image: ${VAULT_IMAGE}
-    container_name: gold-vault-oss
+    container_name: gold-vault_oss
     hostname: vault-oss
     user: "100:1000"
     cap_drop: [ALL]
@@ -49,7 +49,7 @@ volumes:
     labels: { io.gold.data: "true" }
   vault-oss-audit:
     labels: { io.gold.data: "true" }
-  # Written by gold-seal-agent-oss (compose/seal).
+  # Written by gold-seal_agent_oss (compose/seal).
   seal-token-oss:
     external: true
     name: gold-seal_seal-token-oss

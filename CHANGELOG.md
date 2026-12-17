@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `make trust`, `make untrust`, `make trust-status`: trust the lab CA in the macOS System keychain
+  so both Vault UIs (8220, 8230) load without a warning (pattern from vault_reference).
 - `make bootstrap`, `up`, `down`, `verify` (sections vault, database, identity, app), `doctor`,
   `rotation-test` (five self-healing cases), `agents-status`, `agents-recover`, `rotate-now`,
   `seal-token-status`, `backup`, `clean-slate`, `tf-plan-all`, `db-rotate-root`.

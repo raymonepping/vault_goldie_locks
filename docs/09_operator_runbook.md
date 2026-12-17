@@ -33,8 +33,8 @@ Open (`make open` prints them):
 - Vault OSS UI: <https://localhost:8220/ui>
 - Vault Enterprise UI: <https://localhost:8230/ui> (namespace `app-production`)
 
-The Vault UIs use the lab CA (`vault-tls/ca-chain.pem`). Trust it in the browser, or accept the
-warning; the CLI and every container verify it. `make vault-login NODE=oss|ent|seal` prints the
+The Vault UIs use the lab CA (`vault-tls/ca-chain.pem`). `make trust` (sudo) adds it to the macOS
+System keychain, `make trust-status` checks both UIs, `make untrust` removes it; the CLI and every container verify it. `make vault-login NODE=oss|ent|seal` prints the
 `export` line for the Vault CLI.
 
 ## Daily

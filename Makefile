@@ -12,7 +12,7 @@ NODE    ?=
 CLUSTER ?= oss
 ROLE    ?= backend-app
 
-.PHONY: help check clock-sync status ps volumes network ports-check compose-config env-init license license-status \
+.PHONY: help check trust untrust trust-status clock-sync status ps volumes network ports-check compose-config env-init license license-status \
 	gen-certs certs-reissue certs-status \
 	vault-bootstrap unseal seal-up seal-down seal-token-status vault-up vault-down vault-status vault-recreate vault-login \
 	data-up data-down psql db-rotate-root \
@@ -88,6 +88,15 @@ certs-reissue: ## (changes state) Re-sign the listener certificate and SIGHUP ru
 
 certs-status: ## Show issuer, expiry and SANs of the listener certificate
 	@./scripts/gen-certs.sh --status
+
+trust: ## (sudo) Trust the lab CA in the macOS System keychain (browsers, /usr/bin/curl) so both Vault UIs load
+	@./scripts/trust.sh trust
+
+untrust: ## (sudo) Remove the lab CA from the macOS System keychain
+	@./scripts/trust.sh untrust
+
+trust-status: ## Is the lab CA trusted, and does macOS accept both Vault UIs?
+	@./scripts/trust.sh status
 
 # ── Vault ─────────────────────────────────────────────────────────────────────
 

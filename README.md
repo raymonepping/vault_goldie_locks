@@ -61,7 +61,8 @@ self-contained: it needs no other project to be running. See
 | `8240` | Goldie Locks frontend and proxied API |
 
 The backend, PostgreSQL, AirLock and the rotators have no host ports. Every Vault listener is TLS
-1.3 with a certificate from the lab CA (`make gen-certs`); nothing skips verification.
+1.3 with a certificate from the lab CA (`make gen-certs`); nothing skips verification. `make trust`
+(sudo) trusts the lab CA in the macOS keychain so both Vault UIs open without a warning.
 
 ---
 
